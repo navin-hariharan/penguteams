@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Pengu's Teams</title>
+  <defs>
+    <linearGradient id="pt-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3fd6ab"/>
+      <stop offset="1" stop-color="#2a73d4"/>
+    </linearGradient>
+    <linearGradient id="pt-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26394f"/>
+      <stop offset="1" stop-color="#16222f"/>
+    </linearGradient>
+    <linearGradient id="pt-belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dde9f3"/>
+    </linearGradient>
+    <linearGradient id="pt-flag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8f5e"/>
+      <stop offset="1" stop-color="#f2516a"/>
+    </linearGradient>
+    <pattern id="pt-grid" width="42" height="42" patternUnits="userSpaceOnUse">
+      <rect x="3" y="3" width="36" height="36" rx="7" fill="#ffffff"/>
+    </pattern>
+    <clipPath id="pt-clip"><rect width="512" height="512" rx="116"/></clipPath>
+  </defs>
+  <g clip-path="url(#pt-clip)">
+    <rect width="512" height="512" fill="url(#pt-bg)"/>
+    <rect width="512" height="512" fill="url(#pt-grid)" opacity=".07"/>
+    <circle cx="120" cy="90" r="230" fill="#ffffff" opacity=".08"/>
+    <!-- claimed chunks behind the penguin -->
+    <g fill="#ffffff" opacity=".16">
+      <rect x="381" y="339" width="36" height="36" rx="7"/>
+      <rect x="423" y="339" width="36" height="36" rx="7"/>
+      <rect x="423" y="297" width="36" height="36" rx="7"/>
+      <rect x="465" y="339" width="36" height="36" rx="7"/>
+      <rect x="45" y="129" width="36" height="36" rx="7"/>
+      <rect x="45" y="171" width="36" height="36" rx="7"/>
+    </g>
+    <!-- ice floe -->
+    <ellipse cx="250" cy="470" rx="200" ry="40" fill="#b9dcf2"/>
+    <ellipse cx="250" cy="460" rx="196" ry="32" fill="#eef8ff"/>
+    <ellipse cx="232" cy="458" rx="118" ry="14" fill="#16222f" opacity=".16"/>
+  </g>
+  <!-- flag pole + team banner -->
+  <line x1="374" y1="84" x2="374" y2="452" stroke="#f4f8fc" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="374" cy="78" r="15" fill="#ffd166"/>
+  <path d="M381 98 C412 84 440 112 472 98 L472 200 C440 214 412 186 381 200 Z" fill="url(#pt-flag)"/>
+  <g fill="#ffffff">
+    <rect x="407" y="127" width="19" height="19" rx="4"/>
+    <rect x="430" y="127" width="19" height="19" rx="4" opacity=".55"/>
+    <rect x="407" y="150" width="19" height="19" rx="4" opacity=".55"/>
+    <rect x="430" y="150" width="19" height="19" rx="4" fill="#ffd166"/>
+  </g>
+  <!-- penguin -->
+  <path d="M110 300 Q66 362 86 418 Q120 392 132 336 Z" fill="url(#pt-body)"/>
+  <ellipse cx="230" cy="322" rx="128" ry="136" fill="url(#pt-body)"/>
+  <circle cx="230" cy="198" r="102" fill="url(#pt-body)"/>
+  <ellipse cx="230" cy="354" rx="92" ry="98" fill="url(#pt-belly)"/>
+  <g fill="#ffffff">
+    <circle cx="195" cy="202" r="55"/>
+    <circle cx="265" cy="202" r="55"/>
+    <ellipse cx="230" cy="240" rx="72" ry="44"/>
+  </g>
+  <ellipse cx="180" cy="236" rx="15" ry="9" fill="#ff8fa3" opacity=".7"/>
+  <ellipse cx="280" cy="236" rx="15" ry="9" fill="#ff8fa3" opacity=".7"/>
+  <circle cx="203" cy="200" r="16" fill="#16222f"/>
+  <circle cx="257" cy="200" r="16" fill="#16222f"/>
+  <circle cx="209" cy="193" r="5.5" fill="#ffffff"/>
+  <circle cx="263" cy="193" r="5.5" fill="#ffffff"/>
+  <path d="M212 226 Q230 216 248 226 Q240 250 230 252 Q220 250 212 226 Z" fill="#ffb23e"/>
+  <!-- team scarf -->
+  <path d="M120 276 Q230 312 340 276 L344 308 Q230 346 116 308 Z" fill="url(#pt-flag)"/>
+  <path d="M276 314 L302 378 L272 386 L256 320 Z" fill="#e2475f"/>
+  <!-- flipper holding the pole -->
+  <path d="M326 300 Q352 256 388 258 Q396 280 352 334 Z" fill="url(#pt-body)"/>
+  <ellipse cx="186" cy="458" rx="36" ry="14" fill="#ffb23e"/>
+  <ellipse cx="274" cy="458" rx="36" ry="14" fill="#ffb23e"/>
+</svg>

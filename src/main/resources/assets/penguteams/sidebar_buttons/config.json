@@ -1,0 +1,6 @@
+{
+  "icon": "penguteams:textures/core/icons/settings.png",
+  "sort_index": 2147483647,
+  "click": ["static_method:dev.penguteams.core.client.util.ClientUtils:openClientConfig"],
+  "tooltip": [{"translate": "sidebar_button.penguteams.core.config.enter_edit_mode", "color": "gray"}]
+}

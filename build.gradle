@@ -1,0 +1,72 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.107'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    // META-INF/accesstransformer.cfg is picked up automatically
+
+    runs {
+        client {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.bluecolored.de/releases/'; content { includeGroup 'de.bluecolored' } }   // BlueMap API
+    maven { url = 'https://maven.blamejared.com/'; content { includeGroup 'mezz.jei'; includeGroup 'info.journeymap' } } // JEI, JourneyMap API
+    maven { url = 'https://maven.shedaniel.me/'; content { includeGroupByRegex 'me\\.shedaniel.*'; includeGroup 'dev.architectury' } } // REI
+    maven { url = 'https://maven.terraformersmc.com/'; content { includeGroup 'dev.emi' } }             // EMI
+    maven { url = 'https://maven.architectury.dev/'; content { includeGroup 'dev.architectury' } }      // REI's Architectury dependency
+    maven { url = 'https://jm.gserv.me/repository/maven-public/'; content { includeGroup 'info.journeymap' } } // JourneyMap API (fallback mirror)
+}
+
+dependencies {
+    // All integrations are optional at runtime and isolated behind ModList checks.
+    compileOnly "net.luckperms:api:${luckperms_api_version}"
+    compileOnly "de.bluecolored:bluemap-api:${bluemap_api_version}"
+    compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
+    compileOnly "me.shedaniel:RoughlyEnoughItems-neoforge:${rei_version}"
+    compileOnly "dev.emi:emi-neoforge:${emi_version}:api"
+    compileOnly "info.journeymap:journeymap-api-neoforge:${journeymap_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}

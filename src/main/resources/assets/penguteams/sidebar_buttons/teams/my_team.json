@@ -1,0 +1,6 @@
+{
+  "icon": "penguteams:textures/teams/teams.png",
+  "sort_index": 550,
+  "loading_screen": true,
+  "click": ["penguteams:open_gui"]
+}

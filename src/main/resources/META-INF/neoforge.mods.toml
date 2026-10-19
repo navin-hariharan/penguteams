@@ -1,0 +1,76 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "CC-BY-NC-4.0"
+issueTrackerURL = ""
+
+[[mods]]
+modId = "penguteams"
+version = "1.0.0"
+displayName = "Pengu's Teams"
+authors = "Pengu's Teams contributors"
+description = '''
+Teams and parties, chunk claiming and protection, chunk force loading, a minimap and full-screen world map,
+waypoints, an in-game config editor and a browser-based control panel, all in one mod.
+Optional BlueMap integration shows claims on BlueMap and inside the web panel.
+'''
+logoFile = "penguteams_logo.png"
+
+[[mixins]]
+config = "penguteams-core.mixins.json"
+
+[[mixins]]
+config = "penguteams-teams.mixins.json"
+
+[[mixins]]
+config = "penguteams-claims.mixins.json"
+
+[[mixins]]
+config = "penguteams-web.mixins.json"
+
+[[mixins]]
+config = "penguteams-bluemap.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
+
+[[dependencies.penguteams]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.90,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.penguteams]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.penguteams]]
+modId = "bluemap"
+type = "optional"
+versionRange = "*"
+ordering = "NONE"
+side = "SERVER"
+
+[[dependencies.penguteams]]
+modId = "luckperms"
+type = "optional"
+versionRange = "*"
+ordering = "NONE"
+side = "SERVER"
+
+[[dependencies.penguteams]]
+modId = "jei"
+type = "optional"
+versionRange = "*"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.penguteams]]
+modId = "journeymap"
+type = "optional"
+versionRange = "*"
+ordering = "NONE"
+side = "CLIENT"

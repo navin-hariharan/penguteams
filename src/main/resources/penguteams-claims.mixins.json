@@ -1,0 +1,23 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.penguteams.claims.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ArmorStandMixin",
+    "ChunkMapMixin",
+    "FireBlockMixin",
+    "FlowingFluidMixin",
+    "ItemFrameMixin",
+    "PistonBaseBlockMixin",
+    "VehicleEntityMixin"
+  ],
+  "client": [
+    "ClientPacketListenerMixin",
+    "UtilMixin"
+  ],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

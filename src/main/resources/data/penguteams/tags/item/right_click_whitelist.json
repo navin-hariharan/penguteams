@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:shield",
+    "minecraft:map",
+    "minecraft:firework_rocket"
+  ]
+}

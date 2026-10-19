@@ -1,0 +1,7 @@
+{
+  "penguteams.bluemap.config": "BlueMap",
+  "penguteams.bluemap.config.showClaims": "Show claims on BlueMap",
+  "penguteams.bluemap.config.claimUpdateIntervalMs": "Full refresh interval (ms)",
+  "penguteams.bluemap.config.startupDelayMs": "Startup delay (ms)",
+  "penguteams.bluemap.config.enableLogs": "Verbose logging"
+}

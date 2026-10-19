@@ -1,0 +1,5 @@
+{
+  "icon": "penguteams:textures/claims/sidebar_map.png",
+  "sort_index": 600,
+  "click": ["penguteams:open_map"]
+}

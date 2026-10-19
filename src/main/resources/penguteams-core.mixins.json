@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.penguteams.core.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "TextColorMixin"
+  ],
+  "client": [
+    "client.MultilineTextFieldAccessor"
+  ],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

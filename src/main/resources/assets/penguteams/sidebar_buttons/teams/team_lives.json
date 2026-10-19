@@ -1,0 +1,5 @@
+{
+  "icon": "penguteams:textures/core/icons/heart.png",
+  "sort_index": 551,
+  "click": ["penguteams:open_gui"]
+}

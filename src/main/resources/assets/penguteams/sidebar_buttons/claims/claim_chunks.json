@@ -1,0 +1,5 @@
+{
+  "icon": "penguteams:textures/claims/sidebar_claims.png",
+  "sort_index": 601,
+  "click": ["penguteams:open_claim_gui"]
+}
