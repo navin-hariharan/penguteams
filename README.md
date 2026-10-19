@@ -534,7 +534,6 @@ Tools:
 - [Core API](docs/CORE_API.md), [Teams API](docs/TEAMS_API.md), [Claims API](docs/CLAIMS_API.md): for addon authors
 - [Web API](docs/WEB_API.md): the panel's HTTP interface
 - [Migration](docs/MIGRATION.md): importing existing teams and claims
-- [Marketplaces](docs/MARKETPLACES.md): Modrinth and CurseForge listing texts
 
 ## License
 
