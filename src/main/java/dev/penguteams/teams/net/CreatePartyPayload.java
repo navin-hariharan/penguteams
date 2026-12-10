@@ -43,8 +43,12 @@ public record CreatePartyPayload(String name, String description, int color, Set
                 player.displayClientMessage(Component.translatable("penguteams.teams.party_api_only", res.reason().copy().withStyle(ChatFormatting.GOLD))
                         .withStyle(ChatFormatting.RED), false);
             } else if (team instanceof PlayerTeam playerTeam) {
-                playerTeam.createParty(player.getUUID(), player, p.name().strip(), p.description().strip(), p.color(), p.invited());
+                playerTeam.createParty(player.getUUID(), player, cap(p.name().strip(), 64), cap(p.description().strip(), 512), p.color(), p.invited());
             }
         });
+    }
+
+    private static String cap(String s, int max) {
+        return s.length() > max ? s.substring(0, max) : s;
     }
 }

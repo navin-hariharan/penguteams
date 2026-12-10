@@ -78,7 +78,12 @@ public final class MigrationModule {
                 LOGGER.info("Running the requested migration of FTB data{}", force ? " (forced: existing data is backed up and replaced)" : "");
                 // cleared first, so a run that fails does not repeat on every start
                 FtbMigrator.clearPending(world);
-                MigrationConfig.clearRequests();
+                boolean requested = MigrationConfig.FORCE_ON_NEXT_START.get() || MigrationConfig.RERUN_ON_NEXT_START.get();
+                if (!MigrationConfig.clearRequests() && requested) {
+                    // the request would stay switched on and replace the data again on every start
+                    LOGGER.error("Skipping the requested migration because the one-shot option could not be switched off");
+                    return;
+                }
                 log(FtbMigrator.migrateServer(world, config, game, force, cleanup));
                 return;
             }
@@ -90,7 +95,7 @@ public final class MigrationModule {
             }
             // migrated before (possibly by a version that kept the FTB files): remove what is left
             FtbMigrator.cleanUpAfterEarlierServerRun(world, config, cleanup).ifPresent(MigrationModule::log);
-        } catch (Exception ex) {
+        } catch (Exception | LinkageError ex) {
             LOGGER.error("Migration of FTB data failed; the server starts without it", ex);
         }
     }

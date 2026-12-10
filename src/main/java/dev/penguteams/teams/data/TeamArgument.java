@@ -29,6 +29,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -95,6 +96,21 @@ public final class TeamArgument implements ArgumentType<TeamArgumentProvider> {
         Optional<Team> byName = TeamsAPI.api().getManager().getTeamByName(text);
         if (byName.isPresent()) {
             return byName.get();
+        }
+        // "/penguteams team list" shows display names, so accept those too when exactly one team has it
+        List<Team> byDisplayName = TeamsAPI.api().getManager().getTeams().stream()
+                .filter(t -> t.getDisplayName().equalsIgnoreCase(text))
+                .toList();
+        if (byDisplayName.size() == 1) {
+            return byDisplayName.getFirst();
+        }
+        try {
+            Optional<Team> byId = TeamsAPI.api().getManager().getTeamByID(UUID.fromString(text));
+            if (byId.isPresent()) {
+                return byId.get();
+            }
+        } catch (IllegalArgumentException ignored) {
+            // not a UUID
         }
         GameProfileCache cache = source.getServer().getProfileCache();
         Optional<GameProfile> profile = cache == null ? Optional.empty() : cache.get(text);

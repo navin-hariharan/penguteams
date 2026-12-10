@@ -24,7 +24,8 @@ public record SendMessagePayload(String msg) implements CustomPacketPayload {
 
     public static void handle(SendMessagePayload p, IPayloadContext ctx) {
         String text = p.msg().strip();
-        if (text.isEmpty() || !(ctx.player() instanceof ServerPlayer player) || !TeamsAPI.api().isManagerLoaded()) {
+        // same limit as the web panel; the stock client can't send more, so a longer one is a modified client
+        if (text.isEmpty() || text.length() > 512 || !(ctx.player() instanceof ServerPlayer player) || !TeamsAPI.api().isManagerLoaded()) {
             return;
         }
         TeamsAPI.api().getManager().getTeamForPlayer(player).ifPresent(team -> team.sendMessage(player.getUUID(), text));

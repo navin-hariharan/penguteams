@@ -17,6 +17,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -67,7 +69,23 @@ public final class SNBT {
         } catch (Exception ex) {
             PenguTeams.LOGGER.error("Could not read SNBT file {}", path, ex);
         }
+        keepBrokenCopy(path);
         return null;
+    }
+
+    /**
+     * Callers treat an unreadable file like a missing one and write a fresh file over it later, which would lose
+     * whatever was in it (claims, team members, settings). Keep a copy next to it so it can be fixed by hand.
+     */
+    public static void keepBrokenCopy(Path path) {
+        try {
+            String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+            Path copy = path.resolveSibling(path.getFileName() + ".broken-" + stamp);
+            Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING);
+            PenguTeams.LOGGER.error("Kept a copy of the unreadable file {} as {}; it will be replaced with fresh data", path, copy.getFileName());
+        } catch (Exception ex) {
+            PenguTeams.LOGGER.error("Could not keep a copy of the unreadable file {}: {}", path, ex.toString());
+        }
     }
 
     /**

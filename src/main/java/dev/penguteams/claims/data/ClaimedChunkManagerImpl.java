@@ -122,7 +122,13 @@ public class ClaimedChunkManagerImpl implements ClaimedChunkManager {
         ChunkTeamDataImpl data = new ChunkTeamDataImpl(this, path, team);
         SNBTCompoundTag tag = SNBT.read(path);
         if (tag != null) {
-            data.deserializeNBT(tag);
+            try {
+                data.deserializeNBT(tag);
+            } catch (RuntimeException ex) {
+                // what was read is kept and saved over the file later; keep the original for fixing by hand
+                ClaimsModule.LOGGER.error("Could not fully load claim data {}", path, ex);
+                SNBT.keepBrokenCopy(path);
+            }
         }
         return data;
     }

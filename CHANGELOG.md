@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.0 (build 2026-12-10.1)
+
+Fixes after the first server run.
+
+- The mod checks its own jar at startup against checksums made at build time. A damaged or altered jar is
+  named in the log (`penguteams-1.0.0.jar IS DAMAGED: ...`) instead of failing later with a confusing error.
+- A failure in the FTB migration, or a config file that can't be written, no longer stops the server.
+- A one-shot migration request (`rerun_on_next_start`, `force_on_next_start`) that can't be switched off again
+  is skipped, so it can't replace the data again on every start.
+- Unreadable team, claim and config files are copied to `<file>.broken-<date>-<time>` before fresh data
+  replaces them. A team file that fails halfway is no longer half-loaded and saved over the original.
+- Config files are written atomically from the in-game editor too.
+- Team commands accept a team's display name (as `/penguteams team list` shows it) or its UUID, not only
+  `Name#1234abcd`.
+- Team chat messages from the client are limited to 512 characters (as in the web panel); party names to 64.
+
 ## 1.0.0
 
 First release, for Minecraft 1.21.1 and NeoForge 21.1.90 or newer. Install on the server and on every

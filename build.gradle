@@ -60,6 +60,35 @@ dependencies {
     compileOnly "info.journeymap:journeymap-api-neoforge:${journeymap_api_version}"
 }
 
+// SHA-256 of every compiled class, checked by the mod at startup (JarIntegrity) to spot a damaged or altered jar
+def classChecksums = tasks.register('classChecksums') {
+    def classDirs = sourceSets.main.output.classesDirs
+    def outDir = layout.buildDirectory.dir('generated/classChecksums')
+    inputs.files(classDirs)
+    outputs.dir(outDir)
+    doLast {
+        def lines = []
+        classDirs.each { File root ->
+            if (root.exists()) {
+                root.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+                    if (f.name.endsWith('.class')) {
+                        def path = root.toPath().relativize(f.toPath()).toString().replace(File.separatorChar, '/' as char)
+                        def md = java.security.MessageDigest.getInstance('SHA-256')
+                        lines << (md.digest(f.bytes).encodeHex().toString() + '  ' + path)
+                    }
+                }
+            }
+        }
+        def out = outDir.get().file('META-INF/penguteams-classes.sha256').asFile
+        out.parentFile.mkdirs()
+        out.text = lines.sort().join('\n') + '\n'
+    }
+}
+
+tasks.named('jar') {
+    from(classChecksums)
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }

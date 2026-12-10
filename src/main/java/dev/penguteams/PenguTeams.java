@@ -26,11 +26,17 @@ public final class PenguTeams {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     /** Identifies the source build in the log; bumped with every distributed build. */
-    private static final String BUILD = "2026-10-19.6";
+    private static final String BUILD = "2026-12-10.1";
 
     public PenguTeams(IEventBus modBus, ModContainer container, Dist dist) {
         LOGGER.info("{} {} starting (build {})", MOD_NAME, container.getModInfo().getVersion(), BUILD);
-        MigrationModule.init(modBus, container, dist); // first: copies old data before anything loads it
+        JarIntegrity.check(container.getModInfo().getOwningFile().getFile().getFilePath(), LOGGER);
+        // first: copies old data before anything loads it. Optional, so a failure here must not stop the game.
+        try {
+            MigrationModule.init(modBus, container, dist);
+        } catch (Exception | LinkageError ex) {
+            LOGGER.error("The FTB data migration could not start and is skipped for this run", ex);
+        }
         CoreModule.init(modBus, container, dist);
         TeamsModule.init(modBus, container, dist);
         ClaimsModule.init(modBus, container, dist);

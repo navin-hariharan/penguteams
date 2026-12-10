@@ -229,13 +229,19 @@ public class TeamManagerImpl implements TeamManager {
         if (tag == null) {
             return;
         }
+        UUID teamId = null;
         try {
-            UUID teamId = UUID.fromString(tag.getString("id"));
+            teamId = UUID.fromString(tag.getString("id"));
             AbstractTeam team = type.createTeam(this, teamId);
             teamMap.put(teamId, team);
             team.deserializeNBT(tag, server.registryAccess());
         } catch (RuntimeException ex) {
-            TeamsModule.LOGGER.error("Could not load team file {}: {}", file, ex.toString());
+            // a half-read team would be saved over its file: drop it and keep the file for fixing by hand
+            if (teamId != null) {
+                teamMap.remove(teamId);
+            }
+            TeamsModule.LOGGER.error("Could not load team file {}", file, ex);
+            SNBT.keepBrokenCopy(file);
         }
     }
 

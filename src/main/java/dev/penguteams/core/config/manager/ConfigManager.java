@@ -3,7 +3,6 @@ package dev.penguteams.core.config.manager;
 import dev.penguteams.PenguTeams;
 import dev.penguteams.core.net.NetworkHelper;
 import dev.penguteams.core.net.SyncConfigFromServerPayload;
-import dev.penguteams.core.snbt.SNBT;
 import dev.penguteams.core.snbt.SNBTCompoundTag;
 import dev.penguteams.core.snbt.config.ConfigUtil;
 import dev.penguteams.core.snbt.config.SNBTConfig;
@@ -97,11 +96,8 @@ public final class ConfigManager {
         if (t.loadedFrom == null) {
             return;
         }
-        try {
-            SNBT.tryWrite(t.loadedFrom, t.config.toTag());
-        } catch (IOException ex) {
-            PenguTeams.LOGGER.error("Could not save config {} to {}: {}", key, t.loadedFrom, ex.getMessage());
-        }
+        // atomic (temp file + move): a crash while writing can't leave a half-written config behind
+        t.config.save(t.loadedFrom);
     }
 
     /** Client: values received from the server. */

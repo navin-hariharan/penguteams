@@ -150,16 +150,26 @@ public final class SNBTConfig extends BaseValue<List<BaseValue<?>>> {
         load(path);
     }
 
-    public void save(Path path) {
-        saveNow(path);
+    /**
+     * Writes the file. A failure is logged, never thrown, so a config that can't be written doesn't stop the game.
+     *
+     * @return whether the file was written
+     */
+    public boolean save(Path path) {
+        try {
+            return saveNow(path);
+        } catch (RuntimeException | LinkageError ex) {
+            PenguTeams.LOGGER.error("Could not save config {} to {}", key, path, ex);
+            return false;
+        }
     }
 
-    public void saveNow(Path path) {
+    /** @return whether the file was written (errors writing it are logged) */
+    public boolean saveNow(Path path) {
         if (parent != null) {
-            parent.saveNow(path);
-            return;
+            return parent.saveNow(path);
         }
-        SNBT.write(path, toTag());
+        return SNBT.write(path, toTag());
     }
 
     public <T extends BaseValue<?>> T add(T value) {

@@ -67,20 +67,21 @@ public final class MigrationConfig {
     static void load() {
         try {
             CONFIG.load(file());
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | LinkageError ex) {
             MigrationModule.LOGGER.error("Could not load {}.snbt; using the values read before: {}", KEY, ex.toString());
         }
     }
 
     /** Switches the one-shot requests off again and saves the file, so the requested run happens only once. */
-    static void clearRequests() {
+    static boolean clearRequests() {
         RERUN_ON_NEXT_START.set(false);
         FORCE_ON_NEXT_START.set(false);
-        try {
-            CONFIG.save(file());
-        } catch (RuntimeException ex) {
-            MigrationModule.LOGGER.error("Could not reset the one-shot options in {}.snbt; set them to false by hand: {}", KEY, ex.toString());
+        if (!CONFIG.save(file())) {
+            MigrationModule.LOGGER.error("Could not reset the one-shot options in {}.snbt; set them to false by hand, "
+                    + "or the migration runs again on every start", KEY);
+            return false;
         }
+        return true;
     }
 
     public static boolean autoMigrate() {
