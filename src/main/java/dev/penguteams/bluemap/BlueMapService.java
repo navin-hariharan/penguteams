@@ -245,6 +245,8 @@ final class BlueMapService {
         final Team team;
         final Set<Long> cells = new LinkedHashSet<>();
         final Set<Long> forceLoaded = new HashSet<>();
+        final Map<Long, String> claimNames = new HashMap<>();
+        final Map<Long, Integer> claimColors = new HashMap<>();
 
         TeamCells(Team team) {
             this.team = team;
@@ -275,6 +277,14 @@ final class BlueMapService {
             if (c.isForceLoaded()) {
                 tc.forceLoaded.add(cell);
             }
+            if (c instanceof dev.penguteams.claims.data.ClaimedChunkImpl impl && impl.getRegion() != null) {
+                if (impl.getRegion().hasName()) {
+                    tc.claimNames.put(cell, impl.getRegion().getName());
+                }
+                if (impl.getRegion().hasColor()) {
+                    tc.claimColors.put(cell, impl.getRegion().getColor());
+                }
+            }
         }
         Map<String, List<TeamSnapshot>> out = new LinkedHashMap<>();
         Map<String, ServerLevel> levels = new HashMap<>();
@@ -292,7 +302,7 @@ final class BlueMapService {
                 Team t = tc.team;
                 List<TeamSnapshot.Member> members = memberCache.computeIfAbsent(t.getId(), k -> members(tm, t));
                 list.add(new TeamSnapshot(t.getId(), teamName(t), t.getColor().rgb() & 0xFFFFFF, members,
-                        tc.cells, tc.forceLoaded, touched.getOrDefault(t.getId(), 0L)));
+                        tc.cells, tc.forceLoaded, touched.getOrDefault(t.getId(), 0L), tc.claimNames, tc.claimColors));
             }
             out.put(dimId, list);
         }

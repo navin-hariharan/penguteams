@@ -6,10 +6,10 @@ import dev.penguteams.claims.api.ClaimedChunk;
 import dev.penguteams.claims.api.Protection;
 import dev.penguteams.claims.data.ChunkSyncInfo;
 import dev.penguteams.claims.data.ChunkTeamDataImpl;
+import dev.penguteams.claims.data.ClaimRegion;
 import dev.penguteams.claims.data.ClaimExpirationManager;
 import dev.penguteams.claims.data.ClaimedChunkImpl;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
-import dev.penguteams.claims.data.PvPMode;
 import dev.penguteams.claims.forceload.ForceLoading;
 import dev.penguteams.claims.net.LoginDataPayload;
 import dev.penguteams.claims.net.PlayerDeathPayload;
@@ -105,6 +105,24 @@ public final class ClaimsEventHandler {
         bus.addListener(ClaimsEventHandler::ownershipTransferred);
         bus.addListener(ClaimsEventHandler::propertiesChanged);
         bus.addListener(ClaimsEventHandler::allianceChanged);
+        // a rented claim can't be unclaimed by its owner while the rent is paid (operators still can)
+        bus.addListener(dev.penguteams.claims.api.event.ClaimedChunkEvent.BeforeUnclaim.class, e -> {
+            if (e.getChunk() instanceof ClaimedChunkImpl c && c.getRegion() != null && c.getRegion().getListing() != null
+                    && c.getRegion().getListing().isRented(System.currentTimeMillis()) && !dev.penguteams.core.integration.permissions.CommandPerms.isAdmin(e.getSource())) {
+                e.setProblem(dev.penguteams.claims.api.ClaimResult.customProblem("penguteams.claims.market.cant_unclaim_rented"));
+            }
+        });
+        // claim names and relations for client map integrations (JourneyMap)
+        bus.addListener(dev.penguteams.claims.api.event.ClaimedChunkEvent.AfterClaim.class, e -> ClaimMapInfo.INSTANCE.teamChanged(e.getChunk().getTeamData().getTeam().getId()));
+        bus.addListener(dev.penguteams.claims.api.event.ClaimedChunkEvent.AfterUnclaim.class, e -> ClaimMapInfo.INSTANCE.teamChanged(e.getChunk().getTeamData().getTeam().getId()));
+        bus.addListener(dev.penguteams.claims.api.event.ClaimRegionChangedEvent.class, e -> {
+            if (e.getRegion() instanceof dev.penguteams.claims.data.ClaimRegion r) {
+                ClaimMapInfo.INSTANCE.teamChanged(r.ownerData().getTeam().getId());
+            }
+        });
+        bus.addListener(dev.penguteams.teams.api.event.TeamAllyEvent.class, e -> ClaimMapInfo.INSTANCE.allChanged());
+        bus.addListener(dev.penguteams.teams.api.event.PlayerChangedTeamEvent.class, e -> ClaimMapInfo.INSTANCE.allChanged());
+        bus.addListener(dev.penguteams.teams.api.event.TeamPropertiesChangedEvent.class, e -> ClaimMapInfo.INSTANCE.teamChanged(e.getTeam().getId()));
 
         // protection
         bus.addListener(ClaimsEventHandler::leftClickBlock);
@@ -118,7 +136,6 @@ public final class ClaimsEventHandler {
         bus.addListener(ClaimsEventHandler::farmlandTrample);
         bus.addListener(ClaimsEventHandler::fluidPlaceBlock);
         bus.addListener(ClaimsEventHandler::mobGriefing);
-        bus.addListener(ClaimsEventHandler::livingIncomingDamage);
         bus.addListener(ClaimsEventHandler::explosionDetonate);
 
         // players
@@ -167,6 +184,11 @@ public final class ClaimsEventHandler {
         if (loaded()) {
             ClaimExpirationManager.INSTANCE.tick(event.getServer());
             LongRangePlayerTracker.INSTANCE.tick(event.getServer());
+            mgr().processPendingRegionSplits();
+            PlaytimeTracker.INSTANCE.tick(event.getServer());
+            ClaimEntryTracker.INSTANCE.tick(event.getServer());
+            ClaimMapInfo.INSTANCE.tick(event.getServer());
+            ClaimMarket.tick(event.getServer());
         }
     }
 
@@ -224,7 +246,6 @@ public final class ClaimsEventHandler {
         event.add(ChunkProperties.ALLOW_ALL_FAKE_PLAYERS);
         event.add(ChunkProperties.ALLOW_NAMED_FAKE_PLAYERS);
         event.add(ChunkProperties.ALLOW_FAKE_PLAYERS_BY_ID);
-        event.add(ChunkProperties.ALLOW_PVP);
         event.add(ChunkProperties.BLOCK_EDIT_MODE);
         event.add(ChunkProperties.BLOCK_INTERACT_MODE);
         event.add(ChunkProperties.ENTITY_INTERACT_MODE);
@@ -244,10 +265,25 @@ public final class ClaimsEventHandler {
             ClaimsModule.LOGGER.warn("Player {} logged in without a team", player.getGameProfile().getName());
             return;
         }
+        ChunkTeamDataImpl personalData = m.getPersonalData(player.getUUID());
+        if (personalData != null) {
+            PlaytimeTracker.INSTANCE.onLogin(player, personalData);
+            if (personalData != data) {
+                // personal claims of a party member keep their own limit, idle timer and force-load state
+                ClaimExpiry.warnOnLogin(player, personalData, System.currentTimeMillis(), true);
+                personalData.setLastLoginTime(System.currentTimeMillis());
+                personalData.setForceLoadMember(player.getUUID(), ClaimsWorldConfig.canPlayerOfflineForceload(player));
+                personalData.updateLimits();
+                if (!personalData.getClaimedChunks().isEmpty() && !personalData.canDoOfflineForceLoading()) {
+                    personalData.updateChunkTickets(true);
+                }
+            }
+        }
         data.updateLimits();
 
         NetworkHelper.sendTo(player, new LoginDataPayload(TeamsAPI.api().getManager().getId()));
         SendGeneralDataPayload.send(data, player);
+        ClaimPanel.syncMode(player);
 
         // every claim the player is allowed to see, grouped per team and dimension
         long now = System.currentTimeMillis();
@@ -264,6 +300,9 @@ public final class ClaimsEventHandler {
             }
         }));
 
+        ClaimMarket.showMissed(player);
+        ClaimMarket.showDeals(player);
+        ClaimExpiry.warnOnLogin(player, data, now, false);
         data.setLastLoginTime(now);
         data.setForceLoadMember(player.getUUID(), ClaimsWorldConfig.canPlayerOfflineForceload(player));
         if (data.getTeam().getOnlineMembers().size() == 1 && !data.canDoOfflineForceLoading()) {
@@ -271,6 +310,7 @@ public final class ClaimsEventHandler {
             data.updateChunkTickets(true);
         }
         PlayerVisibilityPayload.syncToLevel(player.level());
+        ClaimMapInfo.INSTANCE.playerJoined(player.getUUID());
     }
 
     private static void playerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
@@ -278,6 +318,8 @@ public final class ClaimsEventHandler {
             return;
         }
         PlayerNotifier.forget(player.getUUID());
+        PlaytimeTracker.INSTANCE.forget(player.getUUID());
+        ClaimEntryTracker.INSTANCE.forget(player.getUUID());
         LongRangePlayerTracker.INSTANCE.stopTracking(player);
         ChunkTeamDataImpl data = mgr().getOrCreateData(player);
         if (data == null) {
@@ -286,6 +328,13 @@ public final class ClaimsEventHandler {
         }
         data.forgetPlayerPosition(player.getUUID());
         data.setForceLoadMember(player.getUUID(), ClaimsWorldConfig.canPlayerOfflineForceload(player));
+        ChunkTeamDataImpl personalData = mgr().getPersonalData(player.getUUID());
+        if (personalData != null && personalData != data) {
+            personalData.setForceLoadMember(player.getUUID(), ClaimsWorldConfig.canPlayerOfflineForceload(player));
+            if (!personalData.canDoOfflineForceLoading()) {
+                personalData.updateChunkTickets(false);
+            }
+        }
         mgr().clearForceLoadedCache();
         if (data.getTeam().getOnlineMembers().size() == 1 && !data.canDoOfflineForceLoading()) {
             // last member going offline: release tickets if the team can't force-load offline
@@ -302,12 +351,25 @@ public final class ClaimsEventHandler {
         party.addMemberData(event.getPlayer(), personal);
         // members don't need trust; drop a leftover entry so the trust list stays accurate
         party.setTrust(event.getPlayer().getUUID(), event.getPlayer().getGameProfile().getName(), null);
+        UUID joined = event.getPlayer().getUUID();
+        for (ClaimRegion region : party.getRegions()) {
+            if (region.getTrustLevel(joined) != null) {
+                region.setTrust(joined, event.getPlayer().getGameProfile().getName(), null);
+            }
+        }
         party.updateLimits();
-        // the party remembers who brought which claims, so they can be returned when the player leaves
-        transferClaims(personal, party, new ArrayList<>(personal.getClaimedChunks()));
+        // the party remembers who brought which claims, so they can be returned when the player leaves;
+        // with personal claims (the default) they stay with the player instead
+        if (ClaimsWorldConfig.MOVE_CLAIMS_ON_PARTY_JOIN.get() || !ClaimsWorldConfig.PERSONAL_CLAIMS_ENABLED.get()) {
+            transferClaims(personal, party, new ArrayList<>(personal.getClaimedChunks()));
+        } else {
+            personal.updateLimits();
+            party.updateLimits();
+        }
         party.setForceLoadMember(event.getPlayer().getUUID(), ClaimsWorldConfig.canPlayerOfflineForceload(event.getPlayer()));
         PlayerVisibilityPayload.syncToLevel(event.getPlayer().level());
         party.syncChunksToPlayer(event.getPlayer());
+        ClaimPanel.syncMode(event.getPlayer());
     }
 
     private static void playerLeftParty(PlayerLeftPartyTeamEvent event) {
@@ -331,11 +393,20 @@ public final class ClaimsEventHandler {
                 PlayerVisibilityPayload.syncToLevel(player.level());
                 SendGeneralDataPayload.send(personal, player);
             }
+            personal.setPersonalClaimMode(false); // a new party starts in team mode
+            if (player != null) {
+                ClaimPanel.syncMode(player);
+            }
         });
     }
 
     /** Moves claims between teams; claims beyond the receiver's limit are released instead. */
     private static void transferClaims(ChunkTeamDataImpl from, ChunkTeamDataImpl to, Collection<ClaimedChunkImpl> chunks) {
+        transferClaims(from, to, chunks, true);
+    }
+
+    /** Moves claims between teams; with {@code respectLimit}, claims beyond the receiver's limit are released instead. */
+    static void transferClaims(ChunkTeamDataImpl from, ChunkTeamDataImpl to, Collection<ClaimedChunkImpl> chunks, boolean respectLimit) {
         if (chunks.isEmpty()) {
             return;
         }
@@ -354,7 +425,7 @@ public final class ClaimsEventHandler {
         for (ClaimedChunkImpl chunk : chunks) {
             ChunkDimPos pos = chunk.getPos();
             boolean wasForced = chunk.isForceLoaded();
-            if (total >= to.getMaxClaimChunks()) {
+            if (respectLimit && !to.getTeam().isServerTeam() && total >= to.getMaxClaimChunks()) {
                 chunk.unclaim(source, false);
                 releasedSync.computeIfAbsent(pos.dimension(), k -> new ArrayList<>()).add(ChunkSyncInfo.create(now, pos.x(), pos.z(), null));
                 released++;
@@ -535,27 +606,6 @@ public final class ClaimsEventHandler {
         }
     }
 
-    private static void livingIncomingDamage(LivingIncomingDamageEvent event) {
-        LivingEntity living = event.getEntity();
-        if (living.level().isClientSide() || !loaded() || !(living instanceof Player target)
-                || !(event.getSource().getEntity() instanceof Player attacker)) {
-            return;
-        }
-        PvPMode mode = ClaimsWorldConfig.PVP_MODE.get();
-        if (mode == PvPMode.ALWAYS) {
-            return;
-        }
-        if (isPvPProtected(mode, attacker) || isPvPProtected(mode, target)) {
-            PlayerNotifier.notifyWithCooldown(attacker, Component.translatable("penguteams.claims.message.no_pvp").withStyle(ChatFormatting.GOLD), 3000L);
-            event.setCanceled(true);
-        }
-    }
-
-    private static boolean isPvPProtected(PvPMode mode, Player player) {
-        ClaimedChunk chunk = mgr().getChunk(new ChunkDimPos(player));
-        return chunk != null && (mode == PvPMode.NEVER || !chunk.getTeamData().allowPVP());
-    }
-
     private static void explosionDetonate(ExplosionEvent.Detonate event) {
         Level level = event.getLevel();
         Explosion explosion = event.getExplosion();
@@ -566,6 +616,8 @@ public final class ClaimsEventHandler {
         if (explosion.getDirectSourceEntity() == null && !ClaimsWorldConfig.PROTECT_UNKNOWN_EXPLOSIONS.get()) {
             return;
         }
+        // TNT lit (or a crystal hit) by a player at war with the claim owner may damage that claim
+        java.util.UUID warRaider = explosion.getIndirectSourceEntity() instanceof Player p ? p.getUUID() : null;
         // one claim lookup per chunk, keyed by packed chunk position (no per-block allocation)
         ClaimedChunkManagerImpl m = mgr();
         ResourceKey<Level> dim = level.dimension();
@@ -578,7 +630,8 @@ public final class ClaimsEventHandler {
                 return !allowed.get(key);
             }
             ClaimedChunkImpl chunk = m.getChunk(new ChunkDimPos(dim, cx, cz));
-            boolean ok = chunk == null || chunk.allowExplosions();
+            boolean ok = chunk == null || chunk.allowExplosions()
+                    || warRaider != null && dev.penguteams.teams.data.PartyWars.canRaid(warRaider, chunk.getTeamData().getTeam());
             allowed.put(key, ok);
             return !ok;
         });

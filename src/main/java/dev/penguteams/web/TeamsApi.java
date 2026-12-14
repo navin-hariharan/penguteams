@@ -10,7 +10,6 @@ import dev.penguteams.claims.data.ChunkTeamDataImpl;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
 import dev.penguteams.claims.data.ForceLoadMode;
 import dev.penguteams.claims.data.PartyLimitMode;
-import dev.penguteams.claims.data.PvPMode;
 import dev.penguteams.core.icon.Color4I;
 import dev.penguteams.teams.api.PartyCreationValidator;
 import dev.penguteams.teams.api.Team;
@@ -95,6 +94,10 @@ final class TeamsApi {
         r.post("/api/teams/{id}/properties", S, TeamsApi::properties);
         r.get("/api/teams/{id}/messages", S, TeamsApi::messages);
         r.post("/api/teams/{id}/messages", S, TeamsApi::sendMessage);
+        r.get("/api/teams/{id}/allychat", S, TeamsApi::allyMessages);
+        r.post("/api/teams/{id}/war", S, TeamsApi::war);
+        r.post("/api/teams/{id}/allychat", S, TeamsApi::sendAllyMessage);
+        r.post("/api/teams/{id}/alliance", S, TeamsApi::alliance);
         for (String action : List.of("invite", "kick", "promote", "demote", "transfer", "allies/add", "allies/remove", "join", "decline", "leave")) {
             r.post("/api/teams/{id}/" + action, S, req -> teamAction(req, action));
         }
@@ -178,8 +181,7 @@ final class TeamsApi {
                         "forceLoads", Json.obj("used", data.getForceLoadedChunks().size(), "max", server ? -1 : data.getMaxForceLoadChunks()));
             }
             return Json.obj("self", WebDto.player(tm, viewer.id()), "team", WebDto.team(team, viewer), "invites", invites, "limits", limits,
-                    "settings", Json.obj("pvpMode", PvPMode.NAME_MAP.getName(ClaimsWorldConfig.PVP_MODE.get()),
-                            "partyLimitMode", PartyLimitMode.NAME_MAP.getName(ClaimsWorldConfig.PARTY_LIMIT_MODE.get()),
+                    "settings", Json.obj("partyLimitMode", ClaimsWorldConfig.POOL_MEMBER_CHUNKS.get() ? "pool" : PartyLimitMode.NAME_MAP.getName(ClaimsWorldConfig.PARTY_LIMIT_MODE.get()),
                             "maxPartySize", TeamsServerConfig.MAX_TEAM_SIZE.get()));
         });
     }
@@ -309,7 +311,137 @@ final class TeamsApi {
         });
     }
 
+    /** Ally chat history of party {id} (lines it sent and received), newer than {@code since}. */
+    private static Object allyMessages(ApiRequest req) {
+        long since = req.queryLong("since", 0L);
+        return WebGame.call(s -> {
+            WebActor viewer = WebGame.actor(s, req.session());
+            Team t = WebGame.team(req.param("id"));
+            if (!t.isMember(viewer.id()) && !viewer.admin()) {
+                throw ApiException.forbidden("members only");
+            }
+            JsonArray arr = new JsonArray();
+            if (t instanceof PartyTeam party) {
+                for (PartyTeam.AllyMessage m : party.getAllyChat()) {
+                    if (m.date() > since) {
+                        arr.add(Json.obj("sender", m.sender(), "senderName", m.senderName(), "party", m.party(),
+                                "partyName", WebGame.teams().getTeamByID(m.party()).map(WebDto::name).orElse(m.partyName()),
+                                "date", m.date(), "text", m.text()));
+                    }
+                }
+            }
+            return arr;
+        });
+    }
+
+    private static Object sendAllyMessage(ApiRequest req) {
+        String text = req.bodyString("text").trim();
+        return WebGame.call(s -> {
+            WebActor viewer = WebGame.actor(s, req.session());
+            Team t = WebGame.team(req.param("id"));
+            if (!(t instanceof PartyTeam party) || !party.isMember(viewer.id())) {
+                return Json.refused(WebGame.tr("penguteams.web.error.party_only"));
+            }
+            if (text.isEmpty()) {
+                return Json.refused(WebGame.tr("penguteams.web.error.empty_message"));
+            }
+            if (text.length() > 256) {
+                return Json.refused(WebGame.tr("penguteams.web.error.too_long"));
+            }
+            if (!party.sendAllyChat(viewer.id(), WebGame.playerName(viewer.id()), text)) {
+                return Json.refused(WebGame.tr("penguteams.teams.alliance.no_allies"));
+            }
+            return Json.obj("ok", true);
+        });
+    }
+
     // ---------------------------------------------------------------- membership & ranks
+
+    /** {@code {action: declare|accept|decline, team: id or name, minutes}} for the viewer's party {id}. */
+    private static Object war(ApiRequest req) {
+        String action = req.bodyString("action");
+        String teamArg = req.bodyString("team");
+        int minutes = req.body().has("minutes") && req.body().get("minutes").isJsonPrimitive() ? req.body().get("minutes").getAsInt() : 0;
+        if (!List.of("declare", "accept", "decline").contains(action)) {
+            throw ApiException.badRequest("action must be declare, accept or decline");
+        }
+        return WebGame.call(s -> {
+            WebActor viewer = WebGame.actor(s, req.session());
+            Team t = WebGame.team(req.param("id"));
+            if (!(t instanceof PartyTeam own) || !own.isMember(viewer.id())) {
+                return Json.refused(WebGame.tr("penguteams.web.error.party_only"));
+            }
+            PartyTeam other = findParty(teamArg);
+            if (other == null) {
+                return Json.refused(WebGame.tr("penguteams.web.error.unknown_party"));
+            }
+            PartyTeam.AllianceResult r = switch (action) {
+                case "declare" -> dev.penguteams.teams.data.PartyWars.declare(viewer.id(), own, other, minutes);
+                case "accept" -> dev.penguteams.teams.data.PartyWars.accept(viewer.id(), own, other);
+                default -> dev.penguteams.teams.data.PartyWars.decline(viewer.id(), own, other);
+            };
+            return r.success() ? Json.obj("ok", true, "message", r.message().getString()) : Json.refused(r.message().getString());
+        });
+    }
+
+    private static PartyTeam findParty(String arg) {
+        TeamManagerImpl tm = WebGame.teams();
+        UUID id = WebGame.parseUuid(arg);
+        if (id != null && tm.getTeamByID(id).orElse(null) instanceof PartyTeam p) {
+            return p;
+        }
+        for (Team x : tm.getTeams()) {
+            if (x instanceof PartyTeam p && (WebDto.name(x).equalsIgnoreCase(arg.trim()) || x.getShortName().equalsIgnoreCase(arg.trim()))) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /** {@code {action: request|accept|decline|end, team: id or name}} for the viewer's party {id}. */
+    private static Object alliance(ApiRequest req) {
+        String action = req.bodyString("action");
+        String teamArg = req.bodyString("team");
+        if (!List.of("request", "accept", "decline", "end").contains(action)) {
+            throw ApiException.badRequest("action must be request, accept, decline or end");
+        }
+        return WebGame.call(s -> {
+            WebActor viewer = WebGame.actor(s, req.session());
+            TeamManagerImpl tm = WebGame.teams();
+            Team t = WebGame.team(req.param("id"));
+            if (!(t instanceof PartyTeam own) || !own.isMember(viewer.id())) {
+                return Json.refused(WebGame.tr("penguteams.web.error.party_only"));
+            }
+            Team other = null;
+            UUID otherId = WebGame.parseUuid(teamArg);
+            if (otherId != null) {
+                other = tm.getTeamByID(otherId).orElse(null);
+            }
+            if (other == null) {
+                for (Team x : tm.getTeams()) {
+                    if (x.isPartyTeam() && (WebDto.name(x).equalsIgnoreCase(teamArg.trim()) || x.getShortName().equalsIgnoreCase(teamArg.trim()))) {
+                        other = x;
+                        break;
+                    }
+                }
+            }
+            if (!(other instanceof PartyTeam otherParty)) {
+                return Json.refused(WebGame.tr("penguteams.web.error.unknown_party", teamArg));
+            }
+            PartyTeam.AllianceResult r = switch (action) {
+                case "request" -> own.requestAlliance(viewer.id(), otherParty);
+                case "accept" -> own.acceptAlliance(viewer.id(), otherParty);
+                case "decline" -> own.declineAlliance(viewer.id(), otherParty);
+                default -> own.endAlliance(viewer.id(), otherParty);
+            };
+            if (r.success()) {
+                WebModule.publishTeam(own.getId());
+                WebModule.publishTeam(otherParty.getId());
+                return Json.obj("ok", true, "message", r.message().getString());
+            }
+            return Json.refused(r.message().getString());
+        });
+    }
 
     private static Object teamAction(ApiRequest req, String action) {
         String playerArg = req.bodyString("player");

@@ -279,6 +279,14 @@ public abstract class AbstractTeam extends AbstractTeamBase {
         NeoForge.EVENT_BUS.post(new TeamMessageEvent(this, msg));
     }
 
+    /** Adds a system line to the team chat history (web panel, team chat screen) without sending it to players again. */
+    public void recordSystemMessage(Component text) {
+        TeamMessage msg = TeamsAPI.api().createMessage(net.minecraft.Util.NIL_UUID, text);
+        addMessage(msg);
+        markDirty();
+        NeoForge.EVENT_BUS.post(new TeamMessageEvent(this, msg));
+    }
+
     // ---------------------------------------------------------------- properties
 
     /** Applies a (filtered) update from a client or the web panel, firing the changed event. */

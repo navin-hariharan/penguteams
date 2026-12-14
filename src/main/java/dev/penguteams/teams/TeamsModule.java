@@ -73,6 +73,11 @@ public final class TeamsModule {
         NeoForge.EVENT_BUS.addListener(TeamsModule::playerLoggedOut);
         NeoForge.EVENT_BUS.addListener(TeamsModule::playerCloned);
         NeoForge.EVENT_BUS.addListener(TeamsModule::serverChat);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class, e -> {
+            if (TeamManagerImpl.INSTANCE != null) {
+                dev.penguteams.teams.data.PartyWars.tick(e.getServer());
+            }
+        });
 
         if (dist.isClient()) {
             TeamsClient.init(modBus);
@@ -102,10 +107,13 @@ public final class TeamsModule {
             NeoForge.EVENT_BUS.post(new TeamManagerEvent.Destroyed(mgr));
         }
         TeamManagerImpl.INSTANCE = null;
+        dev.penguteams.teams.data.PartyWars.clear();
     }
 
     private static void registerCommands(RegisterCommandsEvent event) {
         TeamsCommands.register(event.getDispatcher());
+        TeamsCommands.registerAllyChat(event.getDispatcher());
+        dev.penguteams.PenguCommands.registerPermissionsCommand(event.getDispatcher());
     }
 
     private static void levelSaved(LevelEvent.Save event) {
@@ -168,6 +176,7 @@ public final class TeamsModule {
             LOGGER.error("Could not remove {} from party {} after running out of lives: {}", player.getUUID(), party.getId(), ex.getMessage());
         }
     }
+
 
     private static void serverChat(ServerChatEvent event) {
         TeamManagerImpl mgr = TeamManagerImpl.INSTANCE;

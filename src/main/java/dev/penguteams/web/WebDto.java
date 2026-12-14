@@ -114,11 +114,62 @@ final class WebDto {
         JsonObject lives = Json.obj("enabled", t.isPartyTeam() && maxLives > 0,
                 "remaining", t.isPartyTeam() ? t.getProperty(TeamProperties.LIVES_REMAINING) : 0, "max", maxLives);
 
-        return Json.obj("id", t.getId(), "shortName", t.getShortName(), "type", type(t), "name", name(t),
+        JsonObject o = Json.obj("id", t.getId(), "shortName", t.getShortName(), "type", type(t), "name", name(t),
                 "description", t.getDescription(), "color", color(t), "freeToJoin", t.isFreeToJoin(),
                 "owner", owner == null ? Util.NIL_UUID : owner, "myRank", myRank.getSerializedName(),
                 "members", members, "allies", allies, "invited", invited, "properties", props,
                 "claims", claims, "lives", lives);
+        if (t instanceof dev.penguteams.teams.data.PartyTeam party) {
+            o.add("alliances", alliances(tm, party, viewer));
+            o.add("war", war(tm, party, viewer));
+        }
+        return o;
+    }
+
+    /** Current war, open declarations both ways and the limits; {@code canManage} for officers. */
+    static JsonObject war(TeamManagerImpl tm, dev.penguteams.teams.data.PartyTeam party, WebActor viewer) {
+        dev.penguteams.teams.data.PartyTeam enemy = dev.penguteams.teams.data.PartyWars.enemyOf(party);
+        JsonArray incoming = new JsonArray();
+        dev.penguteams.teams.data.PartyWars.declarationsAgainst(party).forEach((from, d) -> tm.getTeamByID(from).ifPresent(t -> {
+            JsonObject r = teamRef(t);
+            r.addProperty("minutes", d.minutes());
+            r.addProperty("expires", d.expires());
+            incoming.add(r);
+        }));
+        JsonArray outgoing = new JsonArray();
+        dev.penguteams.teams.data.PartyWars.declarationsBy(party).forEach((to, d) -> tm.getTeamByID(to).ifPresent(t -> {
+            JsonObject r = teamRef(t);
+            r.addProperty("minutes", d.minutes());
+            r.addProperty("expires", d.expires());
+            outgoing.add(r);
+        }));
+        return Json.obj("enabled", TeamsServerConfig.WARS_ENABLED.get(),
+                "enemy", enemy == null ? null : teamRef(enemy),
+                "start", enemy == null ? 0L : party.getWarStart(), "end", enemy == null ? 0L : party.getWarEnd(),
+                "incoming", incoming, "outgoing", outgoing,
+                "canManage", party.getRankForPlayer(viewer.id()).isOfficerOrBetter(),
+                "minMinutes", TeamsServerConfig.MIN_WAR_MINUTES.get(), "maxMinutes", Math.max(TeamsServerConfig.MIN_WAR_MINUTES.get(), TeamsServerConfig.MAX_WAR_MINUTES.get()));
+    }
+
+    /** Allied parties and pending requests both ways; {@code canManage} for officers / admins. */
+    static JsonObject alliances(TeamManagerImpl tm, dev.penguteams.teams.data.PartyTeam party, WebActor viewer) {
+        JsonArray allied = new JsonArray();
+        JsonArray outgoing = new JsonArray();
+        JsonArray incoming = new JsonArray();
+        for (UUID id : party.getAlliedTeams()) {
+            tm.getTeamByID(id).ifPresent(x -> allied.add(teamRef(x)));
+        }
+        for (UUID id : party.getAllianceRequests()) {
+            tm.getTeamByID(id).ifPresent(x -> outgoing.add(teamRef(x)));
+        }
+        for (Team x : tm.getTeams()) {
+            if (x instanceof dev.penguteams.teams.data.PartyTeam p && p.getAllianceRequests().contains(party.getId())) {
+                incoming.add(teamRef(x));
+            }
+        }
+        return Json.obj("allied", allied, "outgoing", outgoing, "incoming", incoming,
+                "canManage", party.getRankForPlayer(viewer.id()).isOfficerOrBetter(),
+                "max", TeamsServerConfig.MAX_ALLIANCES.get());
     }
 
     static JsonObject claimsInfo(ChunkTeamData data) {
@@ -148,7 +199,7 @@ final class WebDto {
 
     /** own / ally / other, from the viewer's point of view. */
     static String relation(ChunkTeamData data, @Nullable Team viewerTeam, UUID viewer) {
-        if (viewerTeam != null && data.getTeam().getId().equals(viewerTeam.getId())) {
+        if (viewerTeam != null && data.getTeam().getId().equals(viewerTeam.getId()) || data.getTeam().getId().equals(viewer)) {
             return "own";
         }
         return data.isAlly(viewer) ? "ally" : "other";

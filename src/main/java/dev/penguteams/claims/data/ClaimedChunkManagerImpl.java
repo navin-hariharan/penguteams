@@ -100,6 +100,7 @@ public class ClaimedChunkManagerImpl implements ClaimedChunkManager {
     }
 
     public void saveAll() {
+        processPendingRegionSplits();
         teamData.values().forEach(ChunkTeamDataImpl::saveNow);
     }
 
@@ -223,6 +224,9 @@ public class ClaimedChunkManagerImpl implements ClaimedChunkManager {
         if (chunk == null && !ClaimsWorldConfig.noWilderness(player)) {
             return false;
         }
+        if (chunk != null && !fake && dev.penguteams.teams.data.PartyWars.canRaid(player.getUUID(), chunk.getTeamData().getTeam())) {
+            return false; // at war with the owner: raiding is allowed until the war ends
+        }
         ProtectionPolicy policy = protection.getProtectionPolicy(player, pos, hand, chunk, targetEntity);
         boolean prevent = policy.isOverride() ? policy.shouldPreventInteraction() : fake || !player.isSpectator();
         if (prevent) {
@@ -297,6 +301,46 @@ public class ClaimedChunkManagerImpl implements ClaimedChunkManager {
     /** True if this exact chunk object is the registered claim at its position. */
     boolean isRegistered(ClaimedChunkImpl chunk) {
         return claimedChunks.get(chunk.getPos()) == chunk;
+    }
+
+    /** Runs the deferred split checks of named claims (end of every server tick and before saving). */
+    public void processPendingRegionSplits() {
+        for (ChunkTeamDataImpl data : teamData.values()) {
+            data.processPendingSplits();
+        }
+    }
+
+    /**
+     * Where a new claim of the player goes: their personal team when they are in a party and chose
+     * {@code /claimmode personal}, else their team.
+     */
+    @Nullable
+    public ChunkTeamDataImpl getClaimingData(ServerPlayer player) {
+        return getClaimingData(player.getUUID());
+    }
+
+    @Nullable
+    public ChunkTeamDataImpl getClaimingData(UUID playerId) {
+        ChunkTeamDataImpl effective = teamManager.getTeamForPlayerID(playerId).map(this::getOrCreateData).orElse(null);
+        if (effective == null || !effective.getTeam().isPartyTeam() || !ClaimsWorldConfig.PERSONAL_CLAIMS_ENABLED.get()) {
+            return effective;
+        }
+        ChunkTeamDataImpl personal = getPersonalData(playerId);
+        return personal != null && personal.isPersonalClaimMode() ? personal : effective;
+    }
+
+    /** For unclaiming / force-loading: the player's personal data if they own the chunk personally, else {@code fallback}. */
+    public ChunkTeamDataImpl getOwnDataFor(ServerPlayer player, ChunkDimPos pos, ChunkTeamDataImpl fallback) {
+        return getOwnDataFor(player.getUUID(), pos, fallback);
+    }
+
+    public ChunkTeamDataImpl getOwnDataFor(UUID playerId, ChunkDimPos pos, ChunkTeamDataImpl fallback) {
+        ClaimedChunkImpl chunk = getChunk(pos);
+        if (chunk != null && chunk.getTeamData() != fallback && chunk.getTeamData().getTeam().isPlayerTeam()
+                && chunk.getTeamData().getTeamId().equals(playerId)) {
+            return chunk.getTeamData();
+        }
+        return fallback;
     }
 
     /** Players currently online, convenience for sync code. */

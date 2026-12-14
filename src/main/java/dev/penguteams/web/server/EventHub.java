@@ -36,6 +36,7 @@ public final class EventHub {
     private static final class Subscriber {
         final String sessionKey;
         final BlockingQueue<String> queue = new LinkedBlockingQueue<>(512);
+        final long since = System.nanoTime();
 
         Subscriber(String sessionKey) {
             this.sessionKey = sessionKey;
@@ -123,8 +124,17 @@ public final class EventHub {
 
     /** Serves one event stream; blocks until the client goes away, the session is closed or the hub stops. */
     public void serve(HttpExchange ex, Session session) throws IOException {
-        long mine = subscribers.stream().filter(s -> s.sessionKey.equals(session.key())).count();
-        if (subscribers.size() >= maxSubscribers || mine >= maxPerSession) {
+        // A reloaded or closed tab is only noticed on the next write (up to 15 s later). Instead of refusing the new
+        // stream, close the oldest streams of the same session: the newest tab is the one the player is looking at.
+        List<Subscriber> mine = subscribers.stream().filter(s -> s.sessionKey.equals(session.key()))
+                .sorted(java.util.Comparator.comparingLong(s -> s.since)).toList();
+        for (int i = 0; i <= mine.size() - maxPerSession; i++) {
+            Subscriber old = mine.get(i);
+            old.queue.clear();
+            old.queue.offer(CLOSE);
+            subscribers.remove(old);
+        }
+        if (subscribers.size() >= maxSubscribers) {
             throw new ApiException(503, "too many event streams");
         }
         Subscriber sub = new Subscriber(session.key());

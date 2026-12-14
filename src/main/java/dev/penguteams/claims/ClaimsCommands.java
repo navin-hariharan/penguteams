@@ -64,8 +64,8 @@ public final class ClaimsCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         LiteralArgumentBuilder<CommandSourceStack> claims = Commands.literal("claims")
                 .then(Commands.literal("claim")
-                        .executes(ctx -> claim(ctx.getSource(), selfTeam(ctx.getSource()), 0))
-                        .then(radiusArg().executes(ctx -> claim(ctx.getSource(), selfTeam(ctx.getSource()), radius(ctx)))))
+                        .executes(ctx -> claim(ctx.getSource(), claimTeam(ctx.getSource()), 0))
+                        .then(radiusArg().executes(ctx -> claim(ctx.getSource(), claimTeam(ctx.getSource()), radius(ctx)))))
                 .then(Commands.literal("unclaim")
                         .executes(ctx -> unclaim(ctx.getSource(), selfTeam(ctx.getSource()), 0))
                         .then(radiusArg().executes(ctx -> unclaim(ctx.getSource(), selfTeam(ctx.getSource()), radius(ctx)))))
@@ -91,7 +91,7 @@ public final class ClaimsCommands {
                                                 .executes(ctx -> info(ctx.getSource(), new ChunkDimPos(dim(ctx).dimension(),
                                                         IntegerArgumentType.getInteger(ctx, "x") >> 4, IntegerArgumentType.getInteger(ctx, "z") >> 4)))))))
                 .then(Commands.literal("admin")
-                        .requires(s -> s.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                         .then(Commands.literal("bypass_protection")
                                 .executes(ctx -> bypassProtection(ctx.getSource())))
                         .then(Commands.literal("extra_claim_chunks")
@@ -207,7 +207,7 @@ public final class ClaimsCommands {
 
     static RequiredArgumentBuilder<CommandSourceStack, ?> forTeam(TeamCommand cmd) {
         return Commands.argument("team", TeamArgument.create())
-                .requires(s -> s.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                 .executes(ctx -> cmd.run(ctx.getSource(), TeamArgument.get(ctx, "team")));
     }
 
@@ -219,6 +219,19 @@ public final class ClaimsCommands {
     static Team selfTeam(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         return TeamsAPI.api().getManager().getTeamForPlayer(player).orElseThrow(() -> TeamArgument.TEAM_NOT_FOUND.create(player.getUUID()));
+    }
+
+    /** The team new claims of the player go to (their personal team in personal claim mode). */
+    static Team claimTeam(CommandSourceStack source) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        ChunkTeamDataImpl data = mgr().getClaimingData(player);
+        return data != null ? data.getTeam() : selfTeam(source);
+    }
+
+    /** For the player's own unclaim / load / unload: chunks they own personally are handled by their personal team. */
+    private static ChunkTeamDataImpl own(CommandSourceStack source, ChunkTeamDataImpl data, ChunkDimPos pos) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayer();
+        return player == null || !data.getTeam().equals(selfTeam(source)) ? data : mgr().getOwnDataFor(player, pos, data);
     }
 
     private interface ChunkCallback {
@@ -284,7 +297,7 @@ public final class ClaimsCommands {
         int[] count = {0};
         ClaimResult[] problem = {null};
         forEachChunk(team, level, anchor, r, (data, pos) -> {
-            ClaimResult res = data.unclaim(source, pos, false, true);
+            ClaimResult res = own(source, data, pos).unclaim(source, pos, false, true);
             if (res.isSuccess()) {
                 count[0]++;
             } else {
@@ -312,7 +325,7 @@ public final class ClaimsCommands {
     private static int load(CommandSourceStack source, int r) throws CommandSyntaxException {
         int[] count = {0};
         forEachOwnChunk(source, r, (data, pos) -> {
-            if (data.forceLoad(source, pos, false, true).isSuccess()) {
+            if (own(source, data, pos).forceLoad(source, pos, false, true).isSuccess()) {
                 count[0]++;
             }
         });
@@ -324,7 +337,7 @@ public final class ClaimsCommands {
     private static int unload(CommandSourceStack source, int r) throws CommandSyntaxException {
         int[] count = {0};
         forEachOwnChunk(source, r, (data, pos) -> {
-            if (data.unForceLoad(source, pos, false, true).isSuccess()) {
+            if (own(source, data, pos).unForceLoad(source, pos, false, true).isSuccess()) {
                 count[0]++;
             }
         });
@@ -366,7 +379,7 @@ public final class ClaimsCommands {
     private static int info(CommandSourceStack source, ChunkDimPos pos) throws CommandSyntaxException {
         ClaimedChunk chunk = mgr().getChunk(pos);
         // ops and players always see the details
-        boolean canKnow = source.hasPermission(Commands.LEVEL_GAMEMASTERS) || source.isPlayer()
+        boolean canKnow = dev.penguteams.core.integration.permissions.CommandPerms.isAdmin(source) || source.isPlayer()
                 || chunk != null && chunk.getTeamData().canPlayerUse(source.getPlayerOrException(), ChunkProperties.CLAIM_VISIBILITY);
         if (!canKnow) {
             source.sendSuccess(() -> Component.translatable("penguteams.claims.commands.cant_determined"), false);
@@ -384,7 +397,11 @@ public final class ClaimsCommands {
                     .append("\n")
                     .append(Component.translatable("penguteams.claims.commands.owner").append(owner))
                     .append("\n")
-                    .append(Component.translatable("penguteams.claims.commands.is_force_loaded", String.valueOf(chunk.isForceLoaded())));
+                    .append(Component.translatable("penguteams.claims.commands.is_force_loaded", String.valueOf(chunk.isForceLoaded())))
+                    .append(chunk instanceof ClaimedChunkImpl impl && impl.getRegion() != null
+                            ? Component.literal("\n").append(Component.translatable("penguteams.claims.region.info.header",
+                                    impl.getRegion().getDisplayComponent(), impl.getRegion().getId()))
+                            : Component.empty());
         }, true);
         return Command.SINGLE_SUCCESS;
     }
@@ -439,7 +456,7 @@ public final class ClaimsCommands {
         return value;
     }
 
-    private static int unclaimEverything(CommandSourceStack source) throws CommandSyntaxException {
+    public static int unclaimEverything(CommandSourceStack source) throws CommandSyntaxException {
         int n = 0;
         for (ClaimedChunkImpl c : new ArrayList<>(mgr().getAllClaimedChunks())) {
             c.getTeamData().unclaim(source, c.getPos(), false, true);
@@ -450,7 +467,7 @@ public final class ClaimsCommands {
         return Command.SINGLE_SUCCESS;
     }
 
-    private static int unclaimDimension(CommandSourceStack source, ResourceKey<Level> dimension) throws CommandSyntaxException {
+    public static int unclaimDimension(CommandSourceStack source, ResourceKey<Level> dimension) throws CommandSyntaxException {
         int n = 0;
         for (ClaimedChunkImpl c : new ArrayList<>(mgr().getAllClaimedChunks())) {
             if (c.getPos().dimension().equals(dimension)) {
@@ -463,7 +480,7 @@ public final class ClaimsCommands {
         return Command.SINGLE_SUCCESS;
     }
 
-    private static int unloadEverything(CommandSourceStack source) throws CommandSyntaxException {
+    public static int unloadEverything(CommandSourceStack source) throws CommandSyntaxException {
         int unloaded = 0;
         int total = 0;
         for (ClaimedChunkImpl c : new ArrayList<>(mgr().getAllClaimedChunks())) {

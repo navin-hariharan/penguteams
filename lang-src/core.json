@@ -49,5 +49,6 @@
   "penguteams.core.client_settings.colorselector": "Colour picker",
   "penguteams.core.client_settings.colorselector.recents": "Recently picked colours",
   "sidebar_button.penguteams.config": "Pengu's Teams: Interface Settings",
-  "sidebar_button.penguteams.config.tooltip": "Open the client-side interface settings (sidebar and GUI)"
+  "sidebar_button.penguteams.config.tooltip": "Open the client-side interface settings (sidebar and GUI)",
+  "penguteams.permissions.header": "Command permission nodes (LuckPerms): set one to false to take a command away, to true to give an op command to a player. %s lets a player act as an operator in the mod."
 }

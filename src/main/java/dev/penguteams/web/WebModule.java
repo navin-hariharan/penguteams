@@ -103,11 +103,22 @@ public final class WebModule {
         NeoForge.EVENT_BUS.addListener(TeamPropertiesChangedEvent.class, e -> publishTeam(e.getTeam().getId()));
         NeoForge.EVENT_BUS.addListener(PlayerChangedTeamEvent.class, e -> publishPlayers());
         NeoForge.EVENT_BUS.addListener(TeamMessageEvent.class, e -> EVENTS.publish("chat", Json.obj("teamId", e.getTeam().getId())));
+        NeoForge.EVENT_BUS.addListener(dev.penguteams.teams.api.event.AllyChatEvent.class, e -> {
+            com.google.gson.JsonArray ids = new com.google.gson.JsonArray();
+            e.getPartyIds().forEach(id -> ids.add(id.toString()));
+            EVENTS.publish("allychat", Json.obj("teamId", e.getTeam().getId(), "parties", ids));
+        });
         NeoForge.EVENT_BUS.addListener(ClaimedChunkEvent.AfterClaim.class, WebModule::claimChanged);
         NeoForge.EVENT_BUS.addListener(ClaimedChunkEvent.AfterUnclaim.class, WebModule::claimChanged);
         NeoForge.EVENT_BUS.addListener(ClaimedChunkEvent.AfterLoad.class, WebModule::claimChanged);
         NeoForge.EVENT_BUS.addListener(ClaimedChunkEvent.AfterUnload.class, WebModule::claimChanged);
         NeoForge.EVENT_BUS.addListener(TrustChangedEvent.class, e -> publishTrust(e.getTeamData().getTeam().getId()));
+        NeoForge.EVENT_BUS.addListener(dev.penguteams.claims.api.event.ClaimRegionChangedEvent.class, e -> {
+            if (e.getRegion() instanceof dev.penguteams.claims.data.ClaimRegion r) {
+                publishTeam(r.ownerData().getTeam().getId());
+                publishClaims(r.getDimension());
+            }
+        });
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedInEvent.class, e -> publishPlayers());
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedOutEvent.class, e -> publishPlayers());
     }
@@ -179,6 +190,7 @@ public final class WebModule {
         ClaimsApi.register(ws.router(), tiles);
         AdminApi.register(ws.router());
         TrustApi.register(ws.router());
+        RegionsApi.register(ws.router());
         ws.setSecureCookies(WebConfig.publicUrl().startsWith("https://"));
         ws.setSessionRefresher(WebModule::refreshSession);
 
@@ -223,6 +235,7 @@ public final class WebModule {
             SESSIONS.prune();
             AUTH_LIMITER.prune();
             TrustApi.prune();
+            RegionsApi.prune();
         }
     }
 

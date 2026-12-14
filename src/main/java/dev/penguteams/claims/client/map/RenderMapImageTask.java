@@ -163,6 +163,7 @@ public final class RenderMapImageTask implements MapTask {
         float[] hsb = new float[3];
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
+        String dimId = region.dimension.dimension.location().toString();
         for (int cz = 0; cz < 32; cz++) {
             for (int cx = 0; cx < 32; cx++) {
                 int loaded = region.dimension.getLoadedView(region, cx, cz);
@@ -175,7 +176,9 @@ public final class RenderMapImageTask implements MapTask {
                 if (team != null && c.getClaimedDate().isPresent()) {
                     boolean own = team.getTeamId().equals(selfTeam);
                     if (alwaysRenderClaims || (own ? ownClaims : otherClaims)) {
-                        claimRgb = team.getProperty(TeamProperties.COLOR).rgb() & 0xFFFFFF;
+                        int ownRgb = dev.penguteams.claims.client.ClaimMapInfoCache.colorAt(team.getTeamId(), dimId,
+                                net.minecraft.world.level.ChunkPos.asLong(region.pos.x() * 32 + cx, region.pos.z() * 32 + cz));
+                        claimRgb = ownRgb >= 0 ? ownRgb : team.getProperty(TeamProperties.COLOR).rgb() & 0xFFFFFF;
                         edgeN = !connects(c, 0, -1);
                         edgeS = !connects(c, 0, 1);
                         edgeW = !connects(c, -1, 0);

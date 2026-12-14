@@ -50,12 +50,12 @@ public final class ClaimsUtils {
         if (cc == null) {
             return false;
         }
-        if (source.is(DamageTypeTags.IS_EXPLOSION) && !cc.getTeamData().canExplosionsDamageTerrain()) {
+        if (source.is(DamageTypeTags.IS_EXPLOSION) && !cc.allowExplosions()) {
             return true;
         }
         return source.getEntity() instanceof ServerPlayer sp
                 && !mgr.getBypassProtection(sp.getUUID())
                 && !cc.getTeamData().canPlayerUse(sp, ChunkProperties.NONLIVING_ENTITY_ATTACK_MODE)
-                && !cc.getTeamData().hasTrust(sp, TrustLevel.BUILD);
+                && !cc.hasTrust(sp, TrustLevel.BUILD);
     }
 }

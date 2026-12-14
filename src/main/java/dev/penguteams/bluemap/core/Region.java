@@ -49,7 +49,28 @@ public final class Region {
         return outline;
     }
 
+    /** The claim's own colour when its owner chose one (most chunks win), else the team colour. */
     public int color() {
+        java.util.Map<Long, Integer> own = team.claimColors();
+        if (own != null && !own.isEmpty()) {
+            java.util.Map<Integer, Integer> counts = new java.util.HashMap<>();
+            for (long c : cells) {
+                Integer v = own.get(c);
+                if (v != null) {
+                    counts.merge(v, 1, Integer::sum);
+                }
+            }
+            int best = -1, n = 0;
+            for (java.util.Map.Entry<Integer, Integer> e : counts.entrySet()) {
+                if (e.getValue() > n) {
+                    n = e.getValue();
+                    best = e.getKey();
+                }
+            }
+            if (best >= 0) {
+                return best & 0xFFFFFF;
+            }
+        }
         return team.color() & 0xFFFFFF;
     }
 
@@ -75,10 +96,29 @@ public final class Region {
         return new int[]{(int) Math.floor(sx / n), (int) Math.floor(sz / n)};
     }
 
-    /** {@code Team • Region N • Dim (x, z)}. */
+    /** Names the owner gave to the claims in this area, most chunks first. */
+    public List<String> claimNames() {
+        if (team.claimNames() == null || team.claimNames().isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (long c : cells) {
+            String n = team.claimNames().get(c);
+            if (n != null) {
+                counts.merge(n, 1, Integer::sum);
+            }
+        }
+        List<String> names = new ArrayList<>(counts.keySet());
+        names.sort((a, b) -> counts.get(b) - counts.get(a) != 0 ? counts.get(b) - counts.get(a) : a.compareToIgnoreCase(b));
+        return names;
+    }
+
+    /** {@code Claim name • Team • Dim (x, z)}, or {@code Team • Region N • Dim (x, z)} for unnamed claims. */
     public String label() {
         int[] c = centre();
-        return team.name() + " • Region " + number + " • " + dimensionName(dimensionId) + " (" + c[0] + ", " + c[1] + ")";
+        List<String> names = claimNames();
+        String head = names.isEmpty() ? team.name() + " • Region " + number : names.get(0) + " • " + team.name();
+        return head + " • " + dimensionName(dimensionId) + " (" + c[0] + ", " + c[1] + ")";
     }
 
     /** HTML shown when the marker is clicked. */
@@ -91,6 +131,10 @@ public final class Region {
                 .append(hex(color())).append("\"></span>")
                 .append("<b style=\"font-size:1.1em\">").append(escape(team.name())).append("</b></div>");
         b.append("<table style=\"border-collapse:collapse;font-size:.9em\">");
+        List<String> names = claimNames();
+        if (!names.isEmpty()) {
+            row(b, names.size() == 1 ? "Claim" : "Claims", escape(String.join(", ", names)));
+        }
         row(b, "Region", "#" + number);
         row(b, "Dimension", escape(dimensionName(dimensionId)));
         row(b, "Chunks", String.format(Locale.ROOT, "%,d", cells.size()));

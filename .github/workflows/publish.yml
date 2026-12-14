@@ -1,0 +1,214 @@
+# Publishes one release channel. Called by release.yml for the channel picked in Run workflow; not run on its own.
+#
+#  release  (one at a time) works out the final version from the tags, builds the jar with it, writes the notes (a full
+#           release also moves CHANGELOG.md's [Unreleased] into the version and commits that with "[skip ci]"),
+#           pushes the tag v<version> and makes a GitHub release with the jar.
+#  upload   CurseForge (and Modrinth if MODRINTH_ID is set).
+name: Publish
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: alpha, beta or release
+        type: string
+        required: true
+      bump:
+        description: none, patch, minor or major
+        type: string
+        default: none
+      candidate:
+        description: The version the build job expects (shown in the job name; recomputed here)
+        type: string
+        default: ''
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: release ${{ inputs.candidate || inputs.channel }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push the tag (and the changelog commit) and create the GitHub release
+    concurrency:
+      group: penguteams-publish
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      jar: ${{ steps.build.outputs.jar }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      BUMP: ${{ inputs.bump }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Git identity and the latest tags
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --force --tags origin
+
+      - name: Work out the version
+        id: v
+        run: |
+          # a re-run of this job finds the tag it pushed before and finishes that release
+          prev=$(git tag --list 'v*' | while read -r t; do
+                   if git tag -l --format='%(contents)' "$t" | grep -qx "Workflow-Run: $GITHUB_RUN_ID"; then echo "$t"; fi
+                 done | head -1)
+          if [ -n "$prev" ]; then
+            git checkout --quiet --detach "$prev"
+            tag="$prev"; version="${tag#v}"; echo "resume=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$tag was already pushed by this run (re-run): finishing it."
+          else
+            if [ "$BUMP" != "none" ]; then
+              python3 tools/release/version.py set "$(python3 tools/release/version.py next release --bump "$BUMP")" >/dev/null
+            fi
+            version=$(python3 tools/release/version.py next "$CHANNEL")
+            tag="v$version"; echo "resume=false" >> "$GITHUB_OUTPUT"
+          fi
+          read -r base _channel number < <(python3 tools/release/version.py split "$version")
+          [ "$(python3 tools/release/version.py get)" = "$base" ] || python3 tools/release/version.py set "$base" >/dev/null
+          { echo "version=$version"; echo "tag=$tag"; echo "base=$base"; echo "number=$number"; } >> "$GITHUB_OUTPUT"
+          echo "Publishing $version ($CHANNEL) as $tag"
+
+      - name: Build
+        id: build
+        env:
+          NUMBER: ${{ steps.v.outputs.number }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          chmod +x gradlew
+          args=("-Prelease_channel=$CHANNEL")
+          if [ "$CHANNEL" != "release" ]; then args+=("-Prelease_number=$NUMBER"); fi
+          rm -rf build/libs
+          ./gradlew build --no-daemon "${args[@]}"
+          jar="build/libs/penguteams-$VERSION.jar"
+          [ -f "$jar" ] || { echo "::error::$jar was not built"; ls -l build/libs; exit 1; }
+          echo "jar=penguteams-$VERSION.jar" >> "$GITHUB_OUTPUT"
+
+      - name: Write the changelog and release notes
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          python3 tools/release/changelog.py "$VERSION" --repo "$GITHUB_REPOSITORY" --out build/release-notes.md
+          cat build/release-notes.md
+
+      - name: Tag (and commit the changelog for a full release)
+        if: steps.v.outputs.resume != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          committed=false
+          if [ "$CHANNEL" = "release" ] || [ "$BUMP" != "none" ]; then
+            git add CHANGELOG.md gradle.properties
+            for f in README.md docs/MARKETPLACES.md; do [ -f "$f" ] && git add "$f"; done
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(release): v$VERSION [skip ci]"
+              committed=true
+            fi
+          fi
+          git tag -a "$TAG" -m "Pengu's Teams $VERSION" -m "Channel: $CHANNEL
+          Workflow-Run: $GITHUB_RUN_ID
+          Source: $GITHUB_SHA"
+          if [ "$committed" = "true" ]; then
+            git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$TAG" || {
+              echo "::error::Could not push the release commit and $TAG: main moved on since this run started. Run Release again."; exit 1; }
+          else
+            git push origin "refs/tags/$TAG" || { echo "::error::Could not push $TAG (does it exist already?)."; exit 1; }
+          fi
+
+      - name: Publish the GitHub release
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+          JAR: build/libs/${{ steps.build.outputs.jar }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$JAR" --clobber
+          else
+            if [ "$CHANNEL" = "release" ]; then flags=(--latest); else flags=(--prerelease --latest=false); fi
+            gh release create "$TAG" "$JAR" --verify-tag --title "Pengu's Teams $VERSION" \
+              --notes-file build/release-notes.md "${flags[@]}"
+          fi
+          url=$(gh release view "$TAG" --json url --jq .url)
+          { echo "## Published $TAG ($CHANNEL)"; echo; echo "GitHub release: $url"; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p dist && cp "$JAR" build/release-notes.md dist/
+
+      - name: Keep the jar for the upload job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ inputs.channel }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  upload:
+    name: upload ${{ needs.release.outputs.version }}
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+    steps:
+      - name: Get the jar
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ inputs.channel }}
+          path: dist
+
+      - name: No CurseForge token
+        if: env.CURSEFORGE_TOKEN == ''
+        run: echo "::warning::Secret CURSEFORGE_TOKEN is not set, so ${{ needs.release.outputs.version }} was not uploaded to CurseForge. See docs/RELEASING.md."
+
+      - name: Upload to CurseForge
+        if: env.CURSEFORGE_TOKEN != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          curseforge-id: ${{ vars.CURSEFORGE_ID || '1754549' }}
+          curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
+          files: dist/${{ needs.release.outputs.jar }}
+          name: Pengu's Teams ${{ needs.release.outputs.version }}
+          version: ${{ needs.release.outputs.version }}
+          version-type: ${{ inputs.channel }}
+          changelog-file: dist/release-notes.md
+          loaders: neoforge
+          game-versions: 1.21.1
+          game-version-filter: none
+          java: 21
+          retry-attempts: 3
+          retry-delay: 15000
+
+      - name: Upload to Modrinth
+        if: vars.MODRINTH_ID != '' && env.MODRINTH_TOKEN != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_ID }}
+          modrinth-token: ${{ env.MODRINTH_TOKEN }}
+          files: dist/${{ needs.release.outputs.jar }}
+          name: Pengu's Teams ${{ needs.release.outputs.version }}
+          version: ${{ needs.release.outputs.version }}
+          version-type: ${{ inputs.channel }}
+          changelog-file: dist/release-notes.md
+          loaders: neoforge
+          game-versions: 1.21.1
+          game-version-filter: none
+          java: 21
+          retry-attempts: 3
+          retry-delay: 15000

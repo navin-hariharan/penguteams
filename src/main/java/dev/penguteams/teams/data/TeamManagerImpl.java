@@ -285,7 +285,15 @@ public class TeamManagerImpl implements TeamManager {
     }
 
     void deleteTeam(AbstractTeam team) {
+        if (team instanceof PartyTeam deleted) {
+            PartyWars.forget(deleted);
+        }
         teamMap.remove(team.getId());
+        for (Team t : teamMap.values()) {
+            if (t instanceof PartyTeam party) {
+                party.forgetTeam(team.getId());
+            }
+        }
         markDirty();
         saveNow();
         moveToDeleted(team.getId() + ".snbt", team.getType().getSerializedName());

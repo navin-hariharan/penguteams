@@ -14,6 +14,7 @@
   "penguteams.web.error.invalid_value": "Invalid value for %s",
   "penguteams.web.error.empty_message": "The message is empty",
   "penguteams.web.error.unknown_player": "Unknown player: %s",
+  "penguteams.web.error.unknown_party": "No party called %s",
   "penguteams.web.error.party_only": "That only works for parties",
   "penguteams.web.error.officer_only": "Only officers and the owner can do that",
   "penguteams.web.error.already_member": "%s is already a member",
@@ -34,5 +35,12 @@
   "penguteams.web.config.bluemap_url": "BlueMap URL",
   "penguteams.web.config.allow_non_op_claim_editing": "Allow claim editing for non-admins",
   "penguteams.web.config.admin_permission_level": "Admin op level",
-  "penguteams.web.config.render_map_tiles": "Render map tiles"
+  "penguteams.web.config.render_map_tiles": "Render map tiles",
+  "penguteams.web.error.market_offline": "You need to be online in the game to pay or collect items",
+  "penguteams.web.admin.war_ended": "Ended the war between %s and %s",
+  "penguteams.web.admin.bad_dimension": "Unknown dimension: %s",
+  "penguteams.web.admin.members_done": "Done",
+  "penguteams.web.admin.member_added": "%s was added to %s.",
+  "penguteams.web.admin.member_removed": "%s was removed from %s.",
+  "penguteams.web.admin.member_owner": "%s is now the owner of %s."
 }

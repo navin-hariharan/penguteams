@@ -7,6 +7,7 @@ import dev.penguteams.claims.ClaimsWorldConfig;
 import dev.penguteams.claims.api.ChunkProperties;
 import dev.penguteams.claims.api.ClaimResult;
 import dev.penguteams.claims.data.ChunkTeamDataImpl;
+import dev.penguteams.claims.data.ClaimRegion;
 import dev.penguteams.claims.data.ClaimedChunkImpl;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
 import dev.penguteams.claims.net.SendGeneralDataPayload;
@@ -138,12 +139,32 @@ final class ClaimsApi {
                     continue;
                 }
                 Team team = data.getTeam();
-                chunks.add(Json.obj("x", pos.x(), "z", pos.z(), "team", team.getId(), "forceLoaded", c.isForceLoaded(),
-                        "claimedAt", c.getTimeClaimed(), "forceLoadExpiry", c.getForceLoadExpiryTime()));
+                ClaimRegion region = c.getRegion();
+                JsonObject chunk = Json.obj("x", pos.x(), "z", pos.z(), "team", team.getId(), "forceLoaded", c.isForceLoaded(),
+                        "claimedAt", c.getTimeClaimed(), "forceLoadExpiry", c.getForceLoadExpiryTime());
+                if (region != null) {
+                    chunk.addProperty("claim", region.getId());
+                }
+                chunks.add(chunk);
                 String tid = team.getId().toString();
                 if (!teams.has(tid)) {
                     teams.add(tid, Json.obj("name", WebDto.name(team), "color", WebDto.color(team),
-                            "relation", WebDto.relation(data, viewerTeam, viewer.id()), "type", WebDto.type(team)));
+                            "relation", WebDto.relation(data, viewerTeam, viewer.id()), "type", WebDto.type(team),
+                            "claims", new JsonObject()));
+                }
+                if (region != null) {
+                    JsonObject names = teams.getAsJsonObject(tid).getAsJsonObject("claims");
+                    String rid = String.valueOf(region.getId());
+                    if (!names.has(rid)) {
+                        names.addProperty(rid, region.getName());
+                    }
+                    if (region.hasColor()) {
+                        JsonObject tj = teams.getAsJsonObject(tid);
+                        if (!tj.has("claimColors")) {
+                            tj.add("claimColors", new JsonObject());
+                        }
+                        tj.getAsJsonObject("claimColors").addProperty(rid, String.format(java.util.Locale.ROOT, "#%06x", region.getColor()));
+                    }
                 }
             }
             return Json.obj("chunks", chunks, "teams", teams);
@@ -206,13 +227,16 @@ final class ClaimsApi {
             boolean adminOverride = viewer.admin();
             JsonArray results = new JsonArray();
             int ok = 0;
+            boolean ownTeam = team == own;
+            ChunkTeamDataImpl claimData = ownTeam && cm.getClaimingData(viewer.id()) != null ? cm.getClaimingData(viewer.id()) : data;
             for (int[] c : coords) {
                 ChunkDimPos pos = new ChunkDimPos(dim, c[0], c[1]);
+                ChunkTeamDataImpl ownData = ownTeam ? cm.getOwnDataFor(viewer.id(), pos, data) : data;
                 ClaimResult r = switch (action) {
-                    case CLAIM -> data.claim(source, pos, false);
-                    case UNCLAIM -> data.unclaim(source, pos, false, adminOverride);
-                    case LOAD -> data.forceLoad(source, pos, false, adminOverride);
-                    case UNLOAD -> data.unForceLoad(source, pos, false, adminOverride);
+                    case CLAIM -> claimData.claim(source, pos, false);
+                    case UNCLAIM -> ownData.unclaim(source, pos, false, adminOverride);
+                    case LOAD -> ownData.forceLoad(source, pos, false, adminOverride);
+                    case UNLOAD -> ownData.unForceLoad(source, pos, false, adminOverride);
                 };
                 boolean success = r.isSuccess();
                 if (success) {

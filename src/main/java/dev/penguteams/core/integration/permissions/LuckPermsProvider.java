@@ -27,8 +27,12 @@ public class LuckPermsProvider implements PermissionProvider {
         if (u == null) {
             return null;
         }
-        CachedMetaData meta = u.getCachedData().getMetaData();
-        return meta.getMetaValue(node);
+        try {
+            CachedMetaData meta = u.getCachedData().getMetaData();
+            return meta.getMetaValue(node);
+        } catch (RuntimeException ex) {
+            return null; // e.g. a player who is still joining or already gone: LuckPerms has no data for them yet
+        }
     }
 
     @Override
@@ -49,8 +53,31 @@ public class LuckPermsProvider implements PermissionProvider {
         if (u == null) {
             return def;
         }
-        net.luckperms.api.util.Tristate t = u.getCachedData().getPermissionData().checkPermission(nodeName);
+        net.luckperms.api.util.Tristate t = check(u, nodeName);
         return t == net.luckperms.api.util.Tristate.UNDEFINED ? def : t.asBoolean();
+    }
+
+    @Override
+    @Nullable
+    public Boolean getPermissionValue(ServerPlayer player, String nodeName) {
+        User u = user(player);
+        if (u == null) {
+            return null;
+        }
+        net.luckperms.api.util.Tristate t = check(u, nodeName);
+        return t == net.luckperms.api.util.Tristate.UNDEFINED ? null : t.asBoolean();
+    }
+
+    /**
+     * LuckPerms throws for a player whose data isn't set up (still logging in, or logging out after a failed join).
+     * Such a check counts as "not set", so the mod's defaults apply, instead of crashing the server tick.
+     */
+    private static net.luckperms.api.util.Tristate check(User u, String nodeName) {
+        try {
+            return u.getCachedData().getPermissionData().checkPermission(nodeName);
+        } catch (RuntimeException ex) {
+            return net.luckperms.api.util.Tristate.UNDEFINED;
+        }
     }
 
     @Override

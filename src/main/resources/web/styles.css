@@ -231,6 +231,11 @@ select.input { padding-right: 30px; appearance: none; cursor: pointer;
 .prose p { color: var(--text-2); }
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--text); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: 13px; }
 .notice .ico { color: var(--warn); margin-top: 1px; }
+.notice-info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.notice-info .ico { color: var(--accent); }
+.notice-danger { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.notice-danger .ico { color: var(--danger); }
+.col > .notice { margin-bottom: 0; }
 .danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .danger-zone .card-title .ico { color: var(--danger); }
 
@@ -336,13 +341,13 @@ select.input { padding-right: 30px; appearance: none; cursor: pointer;
 .kv-config dt { color: var(--text-2); font-size: 12.5px; }
 
 /* quick actions */
-.quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .quick-btn { display: flex; align-items: center; gap: 11px; padding: 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: border-color var(--t), background var(--t), transform var(--t); min-width: 0; }
 .quick-btn:hover:not(:disabled) { border-color: var(--accent); text-decoration: none; transform: translateY(-1px); }
 .quick-btn:disabled { opacity: .5; cursor: not-allowed; }
 .quick-btn > span:last-child { display: grid; min-width: 0; }
 .quick-btn strong { font-size: 13.5px; }
-.quick-btn small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-btn small { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .quick-ico { flex: none; width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 
 /* empty / loading */
@@ -425,6 +430,10 @@ select.input { padding-right: 30px; appearance: none; cursor: pointer;
 .view-chat { display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h)); height: calc(100dvh - var(--topbar-h)); }
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .chat-head { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+.chat-head .grow { min-width: 0; }
+.chat-head .grow strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-tabs { flex-shrink: 0; }
+.badge.sm { height: 18px; padding: 0 6px; font-size: 10.5px; }
 .chat-list { flex: 1; overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 2px; }
 .chat-empty { margin: auto; display: grid; justify-items: center; gap: 8px; }
 .chat-day { display: flex; align-items: center; gap: 12px; margin: 14px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
@@ -618,7 +627,9 @@ select.input.sm { height: 30px; font-size: 13px; }
   .map-toggles { justify-content: space-between; }
   .toasts { left: 12px; right: 12px; bottom: 12px; width: auto; }
   .view-chat, .view-livemap { padding: 10px; }
-  .chat-head { padding: 10px 12px; }
+  .chat-head { padding: 10px 12px; flex-wrap: wrap; }
+  .chat-tabs { order: 3; width: 100%; }
+  .chat-tabs .seg-btn { flex: 1; justify-content: center; }
   .chat-list { padding: 10px 12px; }
   .ac-row { flex-wrap: wrap; }
   .ac-row > .ac { flex: 1 1 100%; }
@@ -628,3 +639,59 @@ select.input.sm { height: 30px; font-size: 13px; }
   .tabs .tab { padding: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- Named claims ("My claims" page and claim dialog) ---- */
+.clickable { cursor: pointer; }
+@media (hover: hover) { tr.clickable:hover td { background: var(--surface-2); } }
+.claim-name { display: flex; align-items: baseline; gap: 4px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.badge.flag-allow { background: rgba(79, 209, 165, .14); color: #4fd1a5; }
+.badge.flag-deny { background: rgba(239, 94, 106, .14); color: #ef5e6a; }
+.badge.flag-public { background: rgba(240, 180, 76, .14); color: #f0b44c; }
+.allow-total { display: flex; align-items: baseline; gap: 4px; margin-bottom: 12px; }
+.allow-total strong { font-size: 30px; line-height: 1; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.setting-row:first-of-type { border-top: 0; }
+.setting-row select { flex: 0 0 auto; max-width: 52%; }
+.setting-row.column { flex-direction: column; align-items: stretch; }
+.claim-section { margin-top: 16px; }
+.claim-section h3 { display: flex; align-items: center; gap: 6px; font-size: 13.5px; margin: 0 0 8px; color: var(--text-2); }
+.claim-meta { margin: 4px 0 6px; align-items: center; }
+.claim-modal .ac-row { margin-bottom: 8px; }
+@media (max-width: 640px) {
+  .setting-row { flex-direction: column; align-items: stretch; }
+  .setting-row select { max-width: none; }
+}
+.list-item .badge.you { margin-left: 6px; }
+.claim-item-name { display: grid; min-width: 0; text-align: left; } .claim-item-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-avatar.sm { width: 30px; height: 30px; border-radius: 8px; display: inline-grid; place-items: center; font-weight: 700; color: #111; flex: 0 0 auto; }
+.alliances-card, .war-card { margin-bottom: 18px; }
+.war-card .ac-row { margin: 10px 0 0; }
+.alliances-card .ac-row { margin: 10px 0; }
+.nav-section { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 12px 12px 4px; }
+.nav-section:first-child { padding-top: 4px; }
+@media (max-width: 900px) {
+  /* My claims on phones: the summary (allowance, where claims go) first, the lists after */
+  .grid-team > .col:last-child { order: -1; }
+  .claim-name { display: block; }
+  .claims-table td[data-label="Claim"] { display: block; }
+}
+.friends-hero .section-title { display: flex; align-items: center; gap: 8px; }
+.text-danger { color: var(--danger); }
+/* party wars */
+.war-banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); color: var(--text); margin-bottom: 10px; }
+.war-banner > .ico { color: var(--danger); flex-shrink: 0; }
+.war-time { text-align: right; font-size: 20px; font-weight: 700; color: var(--danger); line-height: 1.1; }
+.war-card.at-war { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.war-card .ac-row select.auto { flex: 0 0 auto; }
+/* market */
+.market-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.claim-section .row.gap-sm.wrap { margin-top: 4px; }
+
+.stack { display: flex; flex-direction: column; gap: 18px; }
+.stack > .card { margin: 0; }
+a.war-banner { text-decoration: none; }
+.war-banner.sm { padding: 10px 12px; margin: 4px 0 12px; }
+.war-banner.sm .war-time { font-size: 16px; }
+.team-card .notice { margin-bottom: 12px; text-decoration: none; }
+
+.nowrap { white-space: nowrap; }

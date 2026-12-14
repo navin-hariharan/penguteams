@@ -12,6 +12,7 @@ import dev.penguteams.claims.ClaimActions.Authority;
 import dev.penguteams.claims.api.TrustLevel;
 import dev.penguteams.claims.api.TrustedPlayer;
 import dev.penguteams.claims.data.ChunkTeamDataImpl;
+import dev.penguteams.claims.data.TrustTarget;
 import dev.penguteams.claims.data.ClaimedChunkImpl;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
 import dev.penguteams.core.math.ChunkDimPos;
@@ -71,6 +72,13 @@ public final class TrustCommands {
                 .then(abandonAllNode("abandonallclaims", ROOT_FORM + "abandonallclaims confirm"))
                 .then(claimsListNode("claimslist"))
                 .then(ignoreClaimsNode("ignoreclaims"));
+        ClaimRegionCommands.addSubcommands(claims);
+        MarketCommands.addSubcommands(claims);
+    }
+
+    /** Lets other command classes add short forms with the same rules. */
+    interface ShortcutRegistrar {
+        void add(LiteralArgumentBuilder<CommandSourceStack> node, String longForm);
     }
 
     /**
@@ -86,12 +94,14 @@ public final class TrustCommands {
         shortcut(dispatcher, untrustNode("untrust"), "untrust");
         shortcut(dispatcher, trustListNode("trustlist"), "trustlist");
         shortcut(dispatcher, Commands.literal("claim")
-                .executes(ctx -> ClaimsCommands.claim(ctx.getSource(), ClaimsCommands.selfTeam(ctx.getSource()), 0)), "claim");
+                .executes(ctx -> ClaimsCommands.claim(ctx.getSource(), ClaimsCommands.claimTeam(ctx.getSource()), 0)), "claim");
         shortcut(dispatcher, Commands.literal("abandonclaim")
                 .executes(ctx -> ClaimsCommands.unclaim(ctx.getSource(), ClaimsCommands.selfTeam(ctx.getSource()), 0)), "unclaim");
         shortcut(dispatcher, abandonAllNode("abandonallclaims", "/abandonallclaims confirm"), "abandonallclaims");
         shortcut(dispatcher, claimsListNode("claimslist"), "claimslist");
         shortcut(dispatcher, ignoreClaimsNode("ignoreclaims"), "ignoreclaims");
+        ClaimRegionCommands.registerShortcuts((node, longForm) -> shortcut(dispatcher, node, longForm));
+        MarketCommands.registerShortcuts((node, longForm) -> shortcut(dispatcher, node, longForm));
     }
 
     private static void shortcut(CommandDispatcher<CommandSourceStack> dispatcher, LiteralArgumentBuilder<CommandSourceStack> node, String longForm) {
@@ -101,16 +111,20 @@ public final class TrustCommands {
             ClaimsModule.LOGGER.info("/{} is already registered by another mod; use {}{} instead", name, ROOT_FORM, longForm);
             return;
         }
-        Predicate<CommandSourceStack> own = node.getRequirement();
+        // a short form checks the same permission node as its long form (/claimsell -> penguteams.command.claims.claimsell)
+        LiteralArgumentBuilder<CommandSourceStack> withPerms = dev.penguteams.core.integration.permissions.CommandPerms.apply(node, "claims." + longForm);
+        Predicate<CommandSourceStack> own = withPerms.getRequirement();
         Predicate<CommandSourceStack> enabled = s -> ClaimsWorldConfig.SHORT_COMMANDS.get();
-        dispatcher.register(node.requires(enabled.and(own)));
+        dispatcher.register(withPerms.requires(enabled.and(own)));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> grantNode(String name, TrustLevel level) {
         return Commands.literal(name)
                 .then(Commands.argument("player", GameProfileArgument.gameProfile())
                         .suggests(TrustCommands::suggestTrustable)
-                        .executes(ctx -> trust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"), level)));
+                        .executes(ctx -> trust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"), level, false))
+                        .then(Commands.literal("all")
+                                .executes(ctx -> trust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"), level, true))));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> untrustNode(String name) {
@@ -119,7 +133,9 @@ public final class TrustCommands {
                         .executes(ctx -> untrustAll(ctx.getSource())))
                 .then(Commands.argument("player", GameProfileArgument.gameProfile())
                         .suggests(TrustCommands::suggestTrusted)
-                        .executes(ctx -> untrust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"))));
+                        .executes(ctx -> untrust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"), false))
+                        .then(Commands.literal("all")
+                                .executes(ctx -> untrust(ctx.getSource(), GameProfileArgument.getGameProfiles(ctx, "player"), true))));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> trustListNode(String name) {
@@ -141,7 +157,7 @@ public final class TrustCommands {
 
     private static LiteralArgumentBuilder<CommandSourceStack> ignoreClaimsNode(String name) {
         return Commands.literal(name)
-                .requires(s -> s.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                 .executes(ctx -> ClaimsCommands.bypassProtection(ctx.getSource()));
     }
 
@@ -161,6 +177,31 @@ public final class TrustCommands {
         return own;
     }
 
+    /**
+     * What a trust command changes: the named claim the player stands in, or with {@code all} every claim of the
+     * team owning it; outside claims, every claim of the player's own team.
+     */
+    static TrustTarget target(ServerPlayer player, boolean all) throws CommandSyntaxException {
+        ClaimedChunkImpl chunk = ClaimsCommands.mgr().getChunk(new ChunkDimPos(player));
+        if (chunk != null && !all && chunk.getRegion() != null) {
+            return chunk.getRegion();
+        }
+        return targetData(player);
+    }
+
+    @Nullable
+    private static TrustTarget targetOrNull(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null || ClaimedChunkManagerImpl.getInstance() == null) {
+            return null;
+        }
+        try {
+            return target(player, false);
+        } catch (CommandSyntaxException ex) {
+            return null;
+        }
+    }
+
     @Nullable
     private static ChunkTeamDataImpl targetDataOrNull(CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
@@ -174,8 +215,8 @@ public final class TrustCommands {
         }
     }
 
-    private static Authority authority(CommandSourceStack source, ServerPlayer player, ChunkTeamDataImpl data) {
-        return ClaimActions.authority(data, player.getUUID(), source.hasPermission(Commands.LEVEL_GAMEMASTERS));
+    private static Authority authority(CommandSourceStack source, ServerPlayer player, TrustTarget data) {
+        return ClaimActions.authority(data, player.getUUID(), dev.penguteams.core.integration.permissions.CommandPerms.isAdmin(source));
     }
 
     /** Sends the outcome to the command user; returns true on success. */
@@ -193,9 +234,9 @@ public final class TrustCommands {
 
     // ---------------------------------------------------------------- trust
 
-    private static int trust(CommandSourceStack source, Collection<GameProfile> profiles, TrustLevel level) throws CommandSyntaxException {
+    private static int trust(CommandSourceStack source, Collection<GameProfile> profiles, TrustLevel level, boolean all) throws CommandSyntaxException {
         ServerPlayer actor = source.getPlayerOrException();
-        ChunkTeamDataImpl data = targetData(actor);
+        TrustTarget data = target(actor, all);
         Authority authority = authority(source, actor, data);
         ClaimActions.Outcome pre = ClaimActions.checkGrant(data, authority, level);
         if (pre != null) {
@@ -211,9 +252,9 @@ public final class TrustCommands {
         return changed;
     }
 
-    private static int untrust(CommandSourceStack source, Collection<GameProfile> profiles) throws CommandSyntaxException {
+    private static int untrust(CommandSourceStack source, Collection<GameProfile> profiles, boolean all) throws CommandSyntaxException {
         ServerPlayer actor = source.getPlayerOrException();
-        ChunkTeamDataImpl data = targetData(actor);
+        TrustTarget data = target(actor, all);
         Authority authority = authority(source, actor, data);
         ClaimActions.Outcome pre = ClaimActions.checkManage(data, authority);
         if (pre != null) {
@@ -231,7 +272,7 @@ public final class TrustCommands {
 
     private static int untrustAll(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer actor = source.getPlayerOrException();
-        ChunkTeamDataImpl data = targetData(actor);
+        TrustTarget data = target(actor, false);
         ClaimActions.Outcome outcome = ClaimActions.revokeAll(source.getServer(), data, authority(source, actor, data), actor.getGameProfile());
         report(source, outcome, false);
         return outcome.count();
@@ -239,17 +280,32 @@ public final class TrustCommands {
 
     private static int trustList(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer actor = source.getPlayerOrException();
-        ChunkTeamDataImpl data = targetData(actor);
-        if (!ClaimActions.canViewTrust(data, actor.getUUID(), source.hasPermission(Commands.LEVEL_GAMEMASTERS))) {
-            source.sendFailure(Component.translatable("penguteams.claims.trustlist.no_permission", ClaimActions.teamName(data)));
+        TrustTarget target = target(actor, false);
+        ChunkTeamDataImpl data = target.ownerData();
+        boolean op = dev.penguteams.core.integration.permissions.CommandPerms.isAdmin(source);
+        if (!ClaimActions.canViewTrust(data, actor.getUUID(), op) && target.getTrustLevel(actor.getUUID()) == null) {
+            source.sendFailure(Component.translatable("penguteams.claims.trustlist.no_permission", target.describe()));
             return 0;
         }
+        int n = 0;
+        if (target != data) {
+            n += sendTrustList(source, target, "penguteams.claims.trustlist.header");
+            if (!data.getTrustedPlayers().isEmpty()) {
+                n += sendTrustList(source, data, "penguteams.claims.trustlist.team_wide_header");
+            }
+            return n;
+        }
+        return sendTrustList(source, data, "penguteams.claims.trustlist.header");
+    }
+
+    private static int sendTrustList(CommandSourceStack source, TrustTarget data, String headerKey) {
         Map<UUID, TrustedPlayer> entries = data.getTrustedPlayers();
         if (entries.isEmpty()) {
-            source.sendSuccess(() -> Component.translatable("penguteams.claims.trustlist.empty", ClaimActions.teamName(data)), false);
+            source.sendSuccess(() -> Component.translatable("penguteams.claims.trustlist.empty", data.describe()), false);
             return 0;
         }
-        MutableComponent msg = Component.translatable("penguteams.claims.trustlist.header", ClaimActions.teamName(data)).withStyle(ChatFormatting.GOLD);
+        Component headerArg = headerKey.endsWith("team_wide_header") ? data.ownerData().getTeam().getColoredName() : data.describe();
+        MutableComponent msg = Component.translatable(headerKey, headerArg).withStyle(ChatFormatting.GOLD);
         TrustLevel[] levels = TrustLevel.values();
         for (int i = levels.length - 1; i >= 0; i--) {
             TrustLevel level = levels[i];
@@ -342,15 +398,17 @@ public final class TrustCommands {
     }
 
     private static CompletableFuture<Suggestions> suggestTrusted(CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder) {
-        ChunkTeamDataImpl data = targetDataOrNull(ctx.getSource());
+        TrustTarget data = targetOrNull(ctx.getSource());
         if (data == null) {
             return builder.buildFuture();
         }
-        List<String> names = new ArrayList<>();
+        TreeSet<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (TrustedPlayer entry : data.getTrustedPlayers().values()) {
             names.add(ClaimActions.currentName(entry));
         }
-        names.sort(String.CASE_INSENSITIVE_ORDER);
+        for (TrustedPlayer entry : data.ownerData().getTrustedPlayers().values()) {
+            names.add(ClaimActions.currentName(entry));
+        }
         return SharedSuggestionProvider.suggest(names, builder);
     }
 }

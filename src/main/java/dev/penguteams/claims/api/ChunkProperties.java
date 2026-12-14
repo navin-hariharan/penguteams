@@ -25,7 +25,6 @@ public final class ChunkProperties {
     public static final BooleanProperty ALLOW_MOB_GRIEFING = new BooleanProperty(ClaimsAPI.rl("allow_mob_griefing"), () -> ClaimsWorldConfig.DEF_MOB_GRIEFING.get());
     public static final PrivacyProperty CLAIM_VISIBILITY = new PrivacyProperty(ClaimsAPI.rl("claim_visibility"), () -> ClaimsWorldConfig.DEF_CLAIM_VISIBILITY.get());
     public static final PrivacyProperty LOCATION_MODE = new PrivacyProperty(ClaimsAPI.rl("location_mode"), () -> ClaimsWorldConfig.DEF_PLAYER_VISIBILITY.get());
-    public static final BooleanProperty ALLOW_PVP = new BooleanProperty(ClaimsAPI.rl("allow_pvp"), () -> ClaimsWorldConfig.DEF_PVP.get());
     /** Breaking and placing blocks. */
     public static final PrivacyProperty BLOCK_EDIT_MODE = new PrivacyProperty(ClaimsAPI.rl("block_edit_mode"), () -> ClaimsWorldConfig.DEF_BLOCK_EDIT.get());
     /** Right-clicking blocks. */

@@ -107,6 +107,21 @@ public final class ClaimsClientHooks {
         ClientHooksImpl.onOpenClaimGui(teamId);
     }
 
+    /** Claim names and team relation from the server (JSON), for map integrations. */
+    public static void onClaimMapInfo(String json) {
+        ClaimMapInfoCache.receive(json);
+    }
+
+    /** In-game claim market data from the server (JSON); updates or opens {@code MarketScreen}. */
+    public static void onMarketPanel(String json) {
+        ClientHooksImpl.onMarketPanel(json);
+    }
+
+    /** In-game claim panel data from the server (JSON); updates or opens {@code ClaimPanelScreen}. */
+    public static void onClaimPanel(String json) {
+        ClientHooksImpl.onClaimPanel(json);
+    }
+
     /**
      * Height scanning for the map (client level only): true if this block should be treated like air when finding
      * the surface (plants, glass panes, torches... i.e. blocks whose map colour is "ignored"). Air is already

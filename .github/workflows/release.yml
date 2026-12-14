@@ -1,0 +1,150 @@
+# Every push to main builds the jar and runs the checks. A push never publishes anything.
+#
+# To publish: Actions -> Release -> Run workflow, pick the channel from the dropdown (alpha, beta or release) and
+# optionally a version bump. Picking it IS the decision: there is no approval gate. The run builds again, then
+# publishes that one channel: final jar, git tag, a GitHub release and an upload to CurseForge (and Modrinth when set
+# up). Not publishing = not running it.
+#  - Versions: mod_version in gradle.properties is the base (2.0.0). alpha -> 2.0.0-alpha.N, beta -> 2.0.0-beta.N
+#    (N counts per channel from the existing git tags), release -> 2.0.0. Once 2.0.0 is released the next one is
+#    2.0.1-alpha.1 / 2.0.1-beta.1 / 2.0.1 automatically. See tools/release/version.py and docs/RELEASING.md.
+#
+# One-time setup (docs/RELEASING.md): repository secret CURSEFORGE_TOKEN (variable CURSEFORGE_ID, default 1754549),
+# optional MODRINTH_ID + MODRINTH_TOKEN.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Publish as (alpha, beta or release)
+        type: choice
+        options: [alpha, beta, release]
+        default: beta
+      bump:
+        description: Bump mod_version first (committed to main)
+        type: choice
+        options: [none, patch, minor, major]
+        default: none
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      channels: ${{ steps.plan.outputs.channels }}
+      alpha: ${{ steps.plan.outputs.alpha }}
+      beta: ${{ steps.plan.outputs.beta }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # all tags: the next alpha / beta number is counted from them
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Work out the version candidates
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANNEL: ${{ inputs.channel }}
+          BUMP: ${{ inputs.bump || 'none' }}
+        run: |
+          python3 tools/release/version.py plan --bump "$BUMP" --github-output "$GITHUB_OUTPUT" | tee build-plan.json
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            channels='[]'
+            echo "::notice::Releases are only made from main; this run only builds."
+          elif [ "$EVENT" = "workflow_dispatch" ]; then
+            channels="[\"$CHANNEL\"]"
+          else
+            channels='[]'   # a push only builds: publishing is Run workflow with the channel you pick
+          fi
+          echo "channels=$channels" >> "$GITHUB_OUTPUT"
+          {
+            if [ "$channels" = "[]" ]; then
+              echo "## Built - nothing published"
+              echo
+              echo "To publish this commit: **Actions -> Release -> Run workflow**, pick the channel. It would be:"
+            else
+              echo "## Publishing $CHANNEL"
+            fi
+            echo
+            echo "| Channel | Version | GitHub | CurseForge |"
+            echo "|:--|:--|:--|:--|"
+            for ch in alpha beta release; do
+              v=$(python3 -c 'import json,sys; print(json.load(open("build-plan.json"))[sys.argv[1]])' "$ch")
+              kind=$([ "$ch" = release ] && echo "latest release" || echo "pre-release")
+              echo "| \`$ch\` | **$v** | $kind | $ch |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the language files are merged
+        run: |
+          python3 tools/merge_resources.py
+          git diff --exit-code -- src/main/resources || { echo "::error::Run python3 tools/merge_resources.py after editing lang-src/ and commit the result."; exit 1; }
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+
+      - name: Check the release scripts
+        run: python3 -m py_compile tools/release/version.py tools/release/changelog.py
+
+      - name: Upload the jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: penguteams-dev-${{ github.sha }}
+          path: build/libs/penguteams-*.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  # Only the channel picked in Run workflow runs (a push runs none of these: they show as skipped, never red).
+  publish-alpha:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.channels), 'alpha')
+    uses: ./.github/workflows/publish.yml
+    with:
+      channel: alpha
+      bump: ${{ inputs.bump || 'none' }}
+      candidate: ${{ needs.build.outputs.alpha }}
+    permissions:
+      contents: write
+    secrets: inherit
+
+  publish-beta:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.channels), 'beta')
+    uses: ./.github/workflows/publish.yml
+    with:
+      channel: beta
+      bump: ${{ inputs.bump || 'none' }}
+      candidate: ${{ needs.build.outputs.beta }}
+    permissions:
+      contents: write
+    secrets: inherit
+
+  publish-release:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.channels), 'release')
+    uses: ./.github/workflows/publish.yml
+    with:
+      channel: release
+      bump: ${{ inputs.bump || 'none' }}
+      candidate: ${{ needs.build.outputs.release }}
+    permissions:
+      contents: write
+    secrets: inherit

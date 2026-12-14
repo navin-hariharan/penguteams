@@ -5,7 +5,7 @@ issueTrackerURL = ""
 
 [[mods]]
 modId = "penguteams"
-version = "1.0.0"
+version = "${mod_version}"
 displayName = "Pengu's Teams"
 authors = "Pengu's Teams contributors"
 description = '''

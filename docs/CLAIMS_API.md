@@ -39,7 +39,7 @@ The namespace for ids, tags, properties and translation keys is **`penguteams`**
 `@Nullable TrustLevel getTrustLevel(UUID)` (O(1) map lookup), `@Nullable getPlayerTrust(ServerPlayer)` (null for fake players), `hasTrust(ServerPlayer, TrustLevel)`,
 `Map<UUID, TrustedPlayer> getTrustedPlayers()` (read-only), `@Nullable TrustedPlayer setTrust(UUID, String name, @Nullable TrustLevel)` (null removes; returns the previous entry),
 `getExtraClaimChunks/setExtraClaimChunks`, `getExtraForceLoadChunks/setExtraForceLoadChunks`, `getMaxClaimChunks()`, `getMaxForceLoadChunks()`,
-`shouldHideClaims()`, `canDoOfflineForceLoading()`, `canExplosionsDamageTerrain()`, `allowMobGriefing()`, `allowPVP()`,
+`shouldHideClaims()`, `canDoOfflineForceLoading()`, `canExplosionsDamageTerrain()`, `allowMobGriefing()`,
 `getLastLoginTime()`, `checkMemberForceLoading(UUID)`.
 
 ### `ClaimedChunk extends ClaimResult` (a successful result *is* the chunk)
@@ -62,7 +62,7 @@ Inside a claim each constant allows the action when the team property allows the
 
 ### `ChunkProperties` (team properties, ids `penguteams:<name>`)
 `ALLOW_ALL_FAKE_PLAYERS` (`allow_fake_players`), `ALLOW_NAMED_FAKE_PLAYERS`, `ALLOW_FAKE_PLAYERS_BY_ID`, `ENTITY_INTERACT_MODE`, `NONLIVING_ENTITY_ATTACK_MODE`,
-`ALLOW_EXPLOSIONS`, `ALLOW_MOB_GRIEFING`, `CLAIM_VISIBILITY`, `LOCATION_MODE`, `ALLOW_PVP`, `BLOCK_EDIT_MODE`, `BLOCK_INTERACT_MODE`.
+`ALLOW_EXPLOSIONS`, `ALLOW_MOB_GRIEFING`, `CLAIM_VISIBILITY`, `LOCATION_MODE`, `BLOCK_EDIT_MODE`, `BLOCK_INTERACT_MODE`.
 Defaults come from `penguteams-claims.snbt` `team_prop_defaults`.
 
 ### `TrustLevel` / `TrustedPlayer` (per-player trust, GriefPrevention style)

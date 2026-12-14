@@ -25,11 +25,22 @@ public final class PenguTeams {
     public static final String MOD_NAME = "Pengu's Teams";
     public static final Logger LOGGER = LogUtils.getLogger();
 
-    /** Identifies the source build in the log; bumped with every distributed build. */
-    private static final String BUILD = "2026-12-10.1";
+    /** The commit the jar was built from (written by the build into META-INF/penguteams-build.properties). */
+    private static String buildCommit() {
+        try (java.io.InputStream in = PenguTeams.class.getResourceAsStream("/META-INF/penguteams-build.properties")) {
+            if (in == null) {
+                return "unknown";
+            }
+            java.util.Properties p = new java.util.Properties();
+            p.load(in);
+            return p.getProperty("commit", "unknown");
+        } catch (java.io.IOException | RuntimeException ex) {
+            return "unknown";
+        }
+    }
 
     public PenguTeams(IEventBus modBus, ModContainer container, Dist dist) {
-        LOGGER.info("{} {} starting (build {})", MOD_NAME, container.getModInfo().getVersion(), BUILD);
+        LOGGER.info("{} {} starting (build {})", MOD_NAME, container.getModInfo().getVersion(), buildCommit());
         JarIntegrity.check(container.getModInfo().getOwningFile().getFile().getFilePath(), LOGGER);
         // first: copies old data before anything loads it. Optional, so a failure here must not stop the game.
         try {

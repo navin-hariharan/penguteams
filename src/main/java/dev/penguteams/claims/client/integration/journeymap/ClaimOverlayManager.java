@@ -2,6 +2,7 @@ package dev.penguteams.claims.client.integration.journeymap;
 
 import dev.penguteams.PenguTeams;
 import dev.penguteams.claims.api.client.event.ClaimsUpdatedFromServerEvent;
+import dev.penguteams.claims.client.ClaimMapInfoCache;
 import dev.penguteams.claims.client.ClaimsClientConfig;
 import dev.penguteams.claims.client.ClientTeams;
 import dev.penguteams.core.icon.Color4I;
@@ -26,7 +27,9 @@ import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -47,6 +50,8 @@ final class ClaimOverlayManager {
     private static final int POLYGON_Y = 64;
     private static final int CLAIM_ORDER = 100;
     private static final int FORCE_ORDER = 101;
+    /** Outline of claims owned by allied parties / players. */
+    private static final int ALLY_STROKE = 0x4FC3F7;
 
     private record Claim(UUID teamId, boolean forceLoaded) {
     }
@@ -67,6 +72,11 @@ final class ClaimOverlayManager {
     ClaimOverlayManager(IClientAPI api, String modId) {
         this.api = api;
         this.modId = modId;
+        ClaimMapInfoCache.addListener(teamId -> {
+            for (ResourceKey<Level> dim : claims.keySet()) {
+                dirty.add(new Key(dim, teamId));
+            }
+        });
     }
 
     void onChunksUpdated(ClaimsUpdatedFromServerEvent event) {
@@ -111,6 +121,7 @@ final class ClaimOverlayManager {
         dirty.clear();
         unresolved.clear();
         shown.clear();
+        ClaimMapInfoCache.clear();
         api.removeAll(modId, DisplayType.Polygon);
     }
 
@@ -157,12 +168,34 @@ final class ClaimOverlayManager {
 
         Color4I color = team.getColor();
         String name = team.getName().getString();
+        ClaimMapInfoCache.TeamInfo info = ClaimMapInfoCache.get(key.teamId());
+        boolean ally = info != null && info.relation() == ClaimMapInfoCache.Relation.ALLY;
+        Map<Long, String> names = info == null ? Map.of() : info.names().getOrDefault(key.dimension().location().toString(), Map.of());
+        String owner = ally ? name + " · " + I18n.get("penguteams.claims.journeymap.ally") : name;
         List<PolygonOverlay> overlays = new ArrayList<>();
 
         ShapeProperties claimShape = new ShapeProperties()
                 .setFillColor(color.rgb()).setFillOpacity(0.25F)
-                .setStrokeColor(color.rgb()).setStrokeOpacity(0.9F).setStrokeWidth(2F);
-        addOverlays(overlays, key.dimension(), claimed, claimShape, name, CLAIM_ORDER);
+                .setStrokeColor(ally ? ALLY_STROKE : color.rgb()).setStrokeOpacity(0.9F).setStrokeWidth(ally ? 3F : 2F);
+        // one polygon set per claim (connected area), titled with the claim's name and owner
+        String dimId = key.dimension().location().toString();
+        for (Set<ChunkPos> area : connectedAreas(claimed)) {
+            String claimName = "";
+            int own = -1;
+            for (ChunkPos cp : area) {
+                String n = names.get(cp.toLong());
+                if (n != null && claimName.isEmpty()) {
+                    claimName = n;
+                }
+                if (own < 0 && info != null) {
+                    own = info.colorAt(dimId, cp.toLong());
+                }
+            }
+            ShapeProperties shape = own < 0 ? claimShape : new ShapeProperties()
+                    .setFillColor(own).setFillOpacity(0.25F)
+                    .setStrokeColor(ally ? ALLY_STROKE : own).setStrokeOpacity(0.9F).setStrokeWidth(ally ? 3F : 2F);
+            addOverlays(overlays, key.dimension(), area, shape, claimName.isEmpty() ? owner : claimName + " – " + owner, CLAIM_ORDER);
+        }
 
         if (!forced.isEmpty()) {
             int dark = color.addBrightness(-0.35F).rgb();
@@ -170,9 +203,33 @@ final class ClaimOverlayManager {
                     .setFillColor(dark).setFillOpacity(0.55F)
                     .setStrokeColor(dark).setStrokeOpacity(0.6F).setStrokeWidth(1F);
             addOverlays(overlays, key.dimension(), forced, forceShape,
-                    name + " (" + I18n.get("penguteams.claims.gui.force_loaded") + ")", FORCE_ORDER);
+                    owner + " (" + I18n.get("penguteams.claims.gui.force_loaded") + ")", FORCE_ORDER);
         }
         shown.put(key, overlays);
+    }
+
+    /** Splits chunks into areas connected through their sides (the same way the server groups claims). */
+    private static List<Set<ChunkPos>> connectedAreas(Set<ChunkPos> chunks) {
+        List<Set<ChunkPos>> out = new ArrayList<>();
+        Set<ChunkPos> left = new HashSet<>(chunks);
+        while (!left.isEmpty()) {
+            ChunkPos start = left.iterator().next();
+            left.remove(start);
+            Set<ChunkPos> area = new HashSet<>();
+            Deque<ChunkPos> todo = new ArrayDeque<>();
+            todo.add(start);
+            while (!todo.isEmpty()) {
+                ChunkPos c = todo.poll();
+                area.add(c);
+                for (ChunkPos n : new ChunkPos[]{new ChunkPos(c.x + 1, c.z), new ChunkPos(c.x - 1, c.z), new ChunkPos(c.x, c.z + 1), new ChunkPos(c.x, c.z - 1)}) {
+                    if (left.remove(n)) {
+                        todo.add(n);
+                    }
+                }
+            }
+            out.add(area);
+        }
+        return out;
     }
 
     private void addOverlays(List<PolygonOverlay> out, ResourceKey<Level> dim, Set<ChunkPos> chunks, ShapeProperties shape, String title, int order) {

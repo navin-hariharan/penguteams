@@ -73,7 +73,7 @@ public final class ClaimExpirationManager {
             boolean idle = teamData.getTeam().getOnlineMembers().isEmpty();
             long idleFor = now - teamData.getLastLoginTime();
             for (ClaimedChunk cc : chunks) {
-                if (idle && maxClaimIdle > 0L && idleFor > maxClaimIdle) {
+                if (idle && maxClaimIdle > 0L && idleFor > maxClaimIdle && !isRentedOut(cc, now)) {
                     toUnclaim.add(cc);
                     claims++;
                 }
@@ -102,6 +102,15 @@ public final class ClaimExpirationManager {
             add(sync, now, cc, false);
         }
         send(server, sync, Util.NIL_UUID);
+    }
+
+    /** A claim someone is renting stays until the paid time ends, even when its owners are away: the renter paid for it. */
+    private static boolean isRentedOut(ClaimedChunk cc, long now) {
+        if (cc instanceof ClaimedChunkImpl impl && impl.getRegion() != null) {
+            ClaimListing l = impl.getRegion().getListing();
+            return l != null && l.isRented(now);
+        }
+        return false;
     }
 
     private void checkExpiredForceLoads(MinecraftServer server, long now, Map<UUID, Collection<ClaimedChunk>> byTeam) {

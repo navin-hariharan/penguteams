@@ -5,6 +5,7 @@ import dev.penguteams.claims.ClaimsModule;
 import dev.penguteams.claims.api.ChunkTeamData;
 import dev.penguteams.claims.api.ClaimResult;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
+import dev.penguteams.claims.data.ChunkTeamDataImpl;
 import dev.penguteams.core.math.ChunkDimPos;
 import dev.penguteams.core.math.XZ;
 import dev.penguteams.core.net.NetworkHelper;
@@ -66,13 +67,17 @@ public record RequestChunkChangePayload(ChunkChangeOp action, Set<XZ> chunks, bo
         CommandSourceStack source = player.createCommandSourceStack();
         Map<String, Integer> problems = new HashMap<>();
         int changed = 0;
+        ClaimedChunkManagerImpl mgr = ClaimedChunkManagerImpl.getInstance();
+        // without a team override, claims go where /claimmode says and the player's personal chunks count as their own
+        ChunkTeamData claimData = msg.teamId.isEmpty() && mgr.getClaimingData(player) != null ? mgr.getClaimingData(player) : data;
         for (XZ xz : msg.chunks) {
             ChunkDimPos pos = xz.dim(player.level());
+            ChunkTeamData own = msg.teamId.isEmpty() && data instanceof ChunkTeamDataImpl impl ? mgr.getOwnDataFor(player, pos, impl) : data;
             ClaimResult r = switch (msg.action) {
-                case CLAIM -> data.claim(source, pos, false);
-                case UNCLAIM -> data.unclaim(source, pos, false, msg.tryAdminChanges);
-                case LOAD -> data.forceLoad(source, pos, false, msg.tryAdminChanges);
-                case UNLOAD -> data.unForceLoad(source, pos, false, msg.tryAdminChanges);
+                case CLAIM -> claimData.claim(source, pos, false);
+                case UNCLAIM -> own.unclaim(source, pos, false, msg.tryAdminChanges);
+                case LOAD -> own.forceLoad(source, pos, false, msg.tryAdminChanges);
+                case UNLOAD -> own.unForceLoad(source, pos, false, msg.tryAdminChanges);
             };
             if (r.isSuccess()) {
                 changed++;

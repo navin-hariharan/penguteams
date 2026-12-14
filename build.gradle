@@ -4,8 +4,31 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.107'
 }
 
-version = mod_version
+// ------------------------------------------------------------------------------------------------ the version
+// mod_version (gradle.properties) is the base version. The release workflow adds -Prelease_channel=alpha|beta|release
+// and -Prelease_number=N:  alpha/beta + N -> 2.0.0-beta.3   release -> 2.0.0   nothing (local builds) -> 2.0.0-dev
+// See tools/release/version.py and docs/RELEASING.md.
+def releaseChannel = (findProperty('release_channel') ?: '').toString().trim().toLowerCase()
+def releaseNumber = (findProperty('release_number') ?: '').toString().trim()
+String fullVersion
+if (releaseChannel == 'release') {
+    fullVersion = mod_version
+} else if (releaseChannel == 'alpha' || releaseChannel == 'beta') {
+    if (releaseNumber && !(releaseNumber ==~ /\d+/)) throw new GradleException("release_number must be a number (got '${releaseNumber}')")
+    fullVersion = releaseNumber ? "${mod_version}-${releaseChannel}.${releaseNumber}" : "${mod_version}-${releaseChannel}"
+} else if (releaseChannel.isEmpty()) {
+    fullVersion = "${mod_version}-dev"
+} else {
+    throw new GradleException("release_channel must be alpha, beta or release (got '${releaseChannel}')")
+}
+version = fullVersion
 group = mod_group_id
+
+// the commit the jar was built from (shown in the server log next to the version); "local" outside git
+def gitCommit = providers.exec {
+    commandLine 'git', 'rev-parse', '--short=10', 'HEAD'
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }.orElse('')
 
 base {
     archivesName = mod_id
@@ -87,6 +110,34 @@ def classChecksums = tasks.register('classChecksums') {
 
 tasks.named('jar') {
     from(classChecksums)
+    manifest {
+        attributes('Implementation-Title': mod_name, 'Implementation-Version': fullVersion)
+    }
+}
+
+// the version in neoforge.mods.toml and the build info file come from the build, never typed by hand
+def buildInfo = tasks.register('buildInfo') {
+    def outDir = layout.buildDirectory.dir('generated/buildInfo')
+    def commit = gitCommit
+    def v = fullVersion
+    inputs.property('version', v)
+    inputs.property('commit', commit.getOrElse(''))
+    outputs.dir(outDir)
+    doLast {
+        def f = outDir.get().file('META-INF/penguteams-build.properties').asFile
+        f.parentFile.mkdirs()
+        def c = commit.getOrElse('')
+        f.text = "version=${v}\ncommit=${c ?: 'local'}\n"
+    }
+}
+
+tasks.named('processResources', ProcessResources) {
+    def props = [mod_version: fullVersion]
+    inputs.properties(props)
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(props)
+    }
+    from(buildInfo)
 }
 
 tasks.withType(JavaCompile).configureEach {

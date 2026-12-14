@@ -125,7 +125,9 @@ public final class WebGame {
             return true;
         }
         try {
-            return PermissionHelper.getInstance().getProvider().getBooleanPermission(player, ADMIN_NODE, false);
+            return PermissionHelper.getInstance().getProvider().getBooleanPermission(player, ADMIN_NODE, false)
+                    || Boolean.TRUE.equals(PermissionHelper.getInstance().getProvider().getPermissionValue(player,
+                    dev.penguteams.core.integration.permissions.CommandPerms.ADMIN_NODE));
         } catch (RuntimeException ex) {
             return false;
         }

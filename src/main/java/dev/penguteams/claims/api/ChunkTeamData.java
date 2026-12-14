@@ -101,8 +101,6 @@ public interface ChunkTeamData {
 
     boolean allowMobGriefing();
 
-    boolean allowPVP();
-
     long getLastLoginTime();
 
     /** Re-checks whether the (online) player may keep this team's chunks loaded while offline. */

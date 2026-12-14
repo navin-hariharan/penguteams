@@ -16,6 +16,8 @@ public final class ClaimsNet {
         NetworkHelper.registerC2S(TeleportFromMapPayload.TYPE, TeleportFromMapPayload.STREAM_CODEC, TeleportFromMapPayload::handle);
         NetworkHelper.registerC2S(UpdateForceLoadExpiryPayload.TYPE, UpdateForceLoadExpiryPayload.STREAM_CODEC, UpdateForceLoadExpiryPayload::handle);
         NetworkHelper.registerC2S(SyncTXPayload.TYPE, SyncTXPayload.STREAM_CODEC, SyncTXPayload::handle);
+        NetworkHelper.registerC2S(ClaimPanelRequestPayload.TYPE, ClaimPanelRequestPayload.STREAM_CODEC, ClaimPanelRequestPayload::handle);
+        NetworkHelper.registerC2S(MarketRequestPayload.TYPE, MarketRequestPayload.STREAM_CODEC, MarketRequestPayload::handle);
         NetworkHelper.registerC2S(ShareWaypointPayload.TYPE, ShareWaypointPayload.STREAM_CODEC, ShareWaypointPayload::handle);
 
         // server -> client
@@ -30,6 +32,9 @@ public final class ClaimsNet {
         NetworkHelper.registerS2C(SendManyChunksPayload.TYPE, SendManyChunksPayload.STREAM_CODEC, SendManyChunksPayload::handle);
         NetworkHelper.registerS2C(SendPlayerPositionPayload.TYPE, SendPlayerPositionPayload.STREAM_CODEC, SendPlayerPositionPayload::handle);
         NetworkHelper.registerS2C(SyncRXPayload.TYPE, SyncRXPayload.STREAM_CODEC, SyncRXPayload::handle);
+        NetworkHelper.registerS2C(ClaimPanelPayload.TYPE, ClaimPanelPayload.STREAM_CODEC, ClaimPanelPayload::handle);
+        NetworkHelper.registerS2C(ClaimMapInfoPayload.TYPE, ClaimMapInfoPayload.STREAM_CODEC, ClaimMapInfoPayload::handle);
+        NetworkHelper.registerS2C(MarketPanelPayload.TYPE, MarketPanelPayload.STREAM_CODEC, MarketPanelPayload::handle);
         NetworkHelper.registerS2C(OpenClaimGuiPayload.TYPE, OpenClaimGuiPayload.STREAM_CODEC, OpenClaimGuiPayload::handle);
     }
 }

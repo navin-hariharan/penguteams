@@ -12,6 +12,8 @@ import dev.penguteams.claims.api.TrustLevel;
 import dev.penguteams.claims.api.TrustedPlayer;
 import dev.penguteams.claims.api.event.ClaimedChunkEvent;
 import dev.penguteams.claims.api.event.TrustChangedEvent;
+import dev.penguteams.claims.api.event.ClaimRegionChangedEvent;
+import net.minecraft.world.level.ChunkPos;
 import dev.penguteams.claims.forceload.ForceLoading;
 import dev.penguteams.claims.net.SendGeneralDataPayload;
 import dev.penguteams.claims.net.SendManyChunksPayload;
@@ -46,7 +48,9 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -66,7 +70,7 @@ import java.util.function.Predicate;
  * chunks{<dim>:[...]}, member_data?{<uuid>:{...}}, prevented_access?{<uuid>:{name, when}},
  * trusted?{<uuid>:{name, level}}}. Every optional key may be missing (older files).
  */
-public class ChunkTeamDataImpl implements ChunkTeamData {
+public class ChunkTeamDataImpl implements ChunkTeamData, TrustTarget {
     private final ClaimedChunkManagerImpl manager;
     private final Team team;
     private final Path file;
@@ -92,6 +96,38 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
     private List<ClaimedChunkImpl> claimedChunkCache;
     @Nullable
     private List<ClaimedChunkImpl> forcedChunkCache;
+    /** Named claims (groups of side-by-side chunks), by id. */
+    private final Map<Integer, ClaimRegion> regions = new LinkedHashMap<>();
+    private int nextRegionId = 1;
+    /** Claims that lost a chunk and may have fallen apart; checked at the end of the tick. */
+    private final Set<ClaimRegion> pendingSplitCheck = new LinkedHashSet<>();
+    // personal-team only: playtime allowance and claim mode
+    private long activePlayMinutes;
+    private boolean playtimeCredited;
+    private int rememberedStartingChunks = -1;
+    private boolean personalClaimMode;
+    /** Items earned from claim sales and rent, waiting to be collected: item id -> count. */
+    private final java.util.Map<String, Long> marketPayouts = new java.util.LinkedHashMap<>();
+    /** Recent market events for this player (newest last), so they learn what happened while they were away. */
+    private final java.util.ArrayDeque<MarketLogEntry> marketLog = new java.util.ArrayDeque<>();
+    private long marketLogSeen;
+    /** Deals this player accepted on the web that wait for them to confirm in game (personal teams only). */
+    private final java.util.List<PendingDeal> pendingDeals = new java.util.ArrayList<>();
+    private int nextDealId = 1;
+    public static final int MAX_PENDING_DEALS = 10;
+
+    /** A claim purchase or rental accepted on the web; nothing is paid until the player confirms it in game. */
+    public record PendingDeal(int id, UUID team, int region, int periods, String terms, String claimName, String priceText,
+                              boolean rent, long created, long expires) {
+    }
+    public static final int MARKET_LOG_SIZE = 30;
+
+    /** One market event: a translation key of {@code penguteams.claims.market.log.*} with plain text arguments. */
+    public record MarketLogEntry(long time, String key, java.util.List<String> args) {
+        public net.minecraft.network.chat.Component text() {
+            return net.minecraft.network.chat.Component.translatable(key, args.toArray());
+        }
+    }
 
     public ChunkTeamDataImpl(ClaimedChunkManagerImpl manager, Path file, Team team) {
         this.manager = manager;
@@ -140,15 +176,331 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
 
     /** Manager bookkeeping: the chunk is now registered under this team. */
     void addOwnedChunk(ClaimedChunkImpl chunk) {
+        addOwnedChunk(chunk, null);
+    }
+
+    /** Like {@link #addOwnedChunk(ClaimedChunkImpl)}; a chunk starting a new claim copies {@code template}'s name and settings. */
+    void addOwnedChunk(ClaimedChunkImpl chunk, @Nullable ClaimRegion template) {
         if (ownedChunks.add(chunk)) {
             clearClaimCaches();
         }
+        assignRegion(chunk, template);
     }
 
     /** Manager bookkeeping: the chunk is no longer registered under this team. */
     void removeOwnedChunk(ClaimedChunkImpl chunk) {
         if (ownedChunks.remove(chunk)) {
             clearClaimCaches();
+        }
+        detachRegion(chunk);
+    }
+
+    // ---------------------------------------------------------------- named claims (regions)
+
+    public Collection<ClaimRegion> getRegions() {
+        processPendingSplits();
+        return Collections.unmodifiableCollection(regions.values());
+    }
+
+    @Nullable
+    public ClaimRegion getRegion(int id) {
+        processPendingSplits();
+        return regions.get(id);
+    }
+
+    private ClaimRegion newRegion(ResourceKey<Level> dimension) {
+        while (regions.containsKey(nextRegionId)) {
+            nextRegionId++;
+        }
+        ClaimRegion r = new ClaimRegion(this, nextRegionId++, dimension);
+        regions.put(r.getId(), r);
+        markDirty();
+        return r;
+    }
+
+    /** Puts the chunk into its saved claim, the claim next to it (merging claims it connects), or a new claim. */
+    private void assignRegion(ClaimedChunkImpl chunk, @Nullable ClaimRegion template) {
+        ResourceKey<Level> dim = chunk.getPos().dimension();
+        ClaimRegion current = chunk.region;
+        if (current != null && current.ownerData() == this && regions.get(current.getId()) == current) {
+            current.chunks.add(chunk);
+            return;
+        }
+        chunk.region = null;
+        if (chunk.savedRegionId >= 0) {
+            ClaimRegion saved = regions.get(chunk.savedRegionId);
+            chunk.savedRegionId = -1;
+            if (saved != null && saved.getDimension().equals(dim)) {
+                chunk.region = saved;
+                saved.chunks.add(chunk);
+                return;
+            }
+        }
+        List<ClaimRegion> adjacent = new ArrayList<>(4);
+        int[][] offsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] o : offsets) {
+            ClaimedChunkImpl n = manager.getChunk(new ChunkDimPos(dim, chunk.getPos().x() + o[0], chunk.getPos().z() + o[1]));
+            if (n != null && n != chunk && n.getTeamData() == this && n.region != null && n.region.ownerData() == this
+                    && regions.get(n.region.getId()) == n.region && !adjacent.contains(n.region)) {
+                adjacent.add(n.region);
+            }
+        }
+        ClaimRegion target;
+        if (adjacent.isEmpty()) {
+            target = newRegion(dim);
+            if (template != null) {
+                target.copySettingsFrom(template, true);
+            }
+        } else {
+            adjacent.sort(Comparator.comparingLong(ClaimRegion::getCreated).thenComparingInt(ClaimRegion::getId));
+            target = adjacent.get(0);
+            for (int i = 1; i < adjacent.size(); i++) {
+                mergeInto(adjacent.get(i), target);
+            }
+            if (template != null) {
+                target.copySettingsFrom(template, false);
+            }
+        }
+        chunk.region = target;
+        target.chunks.add(chunk);
+    }
+
+    private void mergeInto(ClaimRegion from, ClaimRegion into) {
+        for (ClaimedChunkImpl c : from.chunks) {
+            c.region = into;
+            into.chunks.add(c);
+        }
+        from.chunks.clear();
+        into.copySettingsFrom(from, true);
+        regions.remove(from.getId());
+        pendingSplitCheck.remove(from);
+        markDirty();
+        ClaimsModule.LOGGER.debug("Merged claim {} into {}", from, into);
+        NeoForge.EVENT_BUS.post(new ClaimRegionChangedEvent(into));
+    }
+
+    private void detachRegion(ClaimedChunkImpl chunk) {
+        ClaimRegion r = chunk.region;
+        if (r == null || r.ownerData() != this) {
+            return;
+        }
+        r.chunks.remove(chunk);
+        chunk.region = null;
+        if (r.chunks.isEmpty()) {
+            regions.remove(r.getId());
+            pendingSplitCheck.remove(r);
+            NeoForge.EVENT_BUS.post(new ClaimRegionChangedEvent(r));
+        } else {
+            pendingSplitCheck.add(r);
+        }
+        markDirty();
+    }
+
+    /** Splits claims that fell apart into separate claims; the largest piece keeps the id. */
+    public void processPendingSplits() {
+        if (pendingSplitCheck.isEmpty()) {
+            return;
+        }
+        List<ClaimRegion> list = new ArrayList<>(pendingSplitCheck);
+        pendingSplitCheck.clear();
+        for (ClaimRegion r : list) {
+            if (regions.get(r.getId()) != r || r.chunks.size() < 2) {
+                continue;
+            }
+            List<List<ClaimedChunkImpl>> parts = components(r.chunks);
+            if (parts.size() < 2) {
+                continue;
+            }
+            parts.sort(Comparator.comparingInt((List<ClaimedChunkImpl> l) -> l.size()).reversed());
+            for (int i = 1; i < parts.size(); i++) {
+                ClaimRegion piece = newRegion(r.getDimension());
+                piece.copySettingsFrom(r, false);
+                if (r.hasName()) {
+                    piece.setName(r.getName() + " (" + (i + 1) + ")");
+                }
+                for (ClaimedChunkImpl c : parts.get(i)) {
+                    r.chunks.remove(c);
+                    c.region = piece;
+                    piece.chunks.add(c);
+                }
+            }
+            ClaimsModule.LOGGER.debug("Claim {} split into {} parts", r, parts.size());
+            markDirty();
+            NeoForge.EVENT_BUS.post(new ClaimRegionChangedEvent(r));
+        }
+    }
+
+    private static List<List<ClaimedChunkImpl>> components(Collection<ClaimedChunkImpl> chunks) {
+        Map<Long, ClaimedChunkImpl> byPos = new HashMap<>();
+        for (ClaimedChunkImpl c : chunks) {
+            byPos.put(ChunkPos.asLong(c.getPos().x(), c.getPos().z()), c);
+        }
+        List<List<ClaimedChunkImpl>> out = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        ArrayDeque<Long> queue = new ArrayDeque<>();
+        for (Long start : byPos.keySet()) {
+            if (!seen.add(start)) {
+                continue;
+            }
+            List<ClaimedChunkImpl> part = new ArrayList<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                long k = queue.poll();
+                part.add(byPos.get(k));
+                int x = ChunkPos.getX(k);
+                int z = ChunkPos.getZ(k);
+                long[] next = {ChunkPos.asLong(x + 1, z), ChunkPos.asLong(x - 1, z), ChunkPos.asLong(x, z + 1), ChunkPos.asLong(x, z - 1)};
+                for (long n : next) {
+                    if (byPos.containsKey(n) && seen.add(n)) {
+                        queue.add(n);
+                    }
+                }
+            }
+            out.add(part);
+        }
+        return out;
+    }
+
+    @Override
+    public ChunkTeamDataImpl ownerData() {
+        return this;
+    }
+
+    @Override
+    public Component describe() {
+        return Component.translatable("penguteams.claims.target.team", team.getColoredName());
+    }
+
+    // ---------------------------------------------------------------- playtime / claim mode (personal teams)
+
+    public long getActivePlayMinutes() {
+        return activePlayMinutes;
+    }
+
+    public void setActivePlayMinutes(long minutes) {
+        activePlayMinutes = Math.max(0L, minutes);
+        markDirty();
+    }
+
+    public boolean isPlaytimeCredited() {
+        return playtimeCredited;
+    }
+
+    public void setPlaytimeCredited(boolean credited) {
+        playtimeCredited = credited;
+        markDirty();
+    }
+
+    public int getRememberedStartingChunks() {
+        return rememberedStartingChunks;
+    }
+
+    /** Starting chunks from a permission node, kept so offline members are counted right (-1 = config value). */
+    public void rememberStartingChunks(int value) {
+        if (rememberedStartingChunks != value) {
+            rememberedStartingChunks = value;
+            markDirty();
+        }
+    }
+
+    public java.util.Map<String, Long> getMarketPayouts() {
+        return java.util.Collections.unmodifiableMap(marketPayouts);
+    }
+
+    public void addMarketPayout(String itemId, long count) {
+        if (count > 0L) {
+            marketPayouts.merge(itemId, count, Long::sum);
+            markDirty();
+        }
+    }
+
+    /** How many of this item are in the wallet. */
+    public long getMarketPayout(String itemId) {
+        return marketPayouts.getOrDefault(itemId, 0L);
+    }
+
+    public java.util.List<MarketLogEntry> getMarketLog() {
+        return java.util.List.copyOf(marketLog);
+    }
+
+    public void addMarketLog(String key, String... args) {
+        // the same thing again (a player accepting the same deal twice) just moves the entry up
+        if (!marketLog.isEmpty() && marketLog.getLast().key().equals(key) && marketLog.getLast().args().equals(java.util.List.of(args))) {
+            marketLog.removeLast();
+        }
+        marketLog.addLast(new MarketLogEntry(System.currentTimeMillis(), key, java.util.List.of(args)));
+        while (marketLog.size() > MARKET_LOG_SIZE) {
+            marketLog.removeFirst();
+        }
+        markDirty();
+    }
+
+    /** Entries newer than the last time the player was shown the log. */
+    public java.util.List<MarketLogEntry> getUnseenMarketLog() {
+        return marketLog.stream().filter(e -> e.time() > marketLogSeen).toList();
+    }
+
+    public void markMarketLogSeen() {
+        if (!marketLog.isEmpty() && marketLog.getLast().time() > marketLogSeen) {
+            marketLogSeen = marketLog.getLast().time();
+            markDirty();
+        }
+    }
+
+    public java.util.List<PendingDeal> getPendingDeals() {
+        return java.util.List.copyOf(pendingDeals);
+    }
+
+    /** Adds a deal, replacing an earlier one for the same claim; returns the new deal. */
+    public PendingDeal addPendingDeal(UUID team, int region, int periods, String terms, String claimName, String priceText, boolean rent, long expires) {
+        pendingDeals.removeIf(d -> d.team().equals(team) && d.region() == region);
+        PendingDeal d = new PendingDeal(nextDealId++, team, region, periods, terms, claimName, priceText, rent, System.currentTimeMillis(), expires);
+        pendingDeals.add(d);
+        markDirty();
+        return d;
+    }
+
+    @Nullable
+    public PendingDeal getPendingDeal(int id) {
+        return pendingDeals.stream().filter(d -> d.id() == id).findFirst().orElse(null);
+    }
+
+    public boolean removePendingDeal(int id) {
+        boolean removed = pendingDeals.removeIf(d -> d.id() == id);
+        if (removed) {
+            markDirty();
+        }
+        return removed;
+    }
+
+    /** Removes {@code count} of an item from the payouts (after it was handed out). */
+    public void takeMarketPayout(String itemId, long count) {
+        Long have = marketPayouts.get(itemId);
+        if (have != null) {
+            if (have - count <= 0L) {
+                marketPayouts.remove(itemId);
+            } else {
+                marketPayouts.put(itemId, have - count);
+            }
+            markDirty();
+        }
+    }
+
+    public boolean isPersonalClaimMode() {
+        return personalClaimMode;
+    }
+
+    public void setPersonalClaimMode(boolean personal) {
+        personalClaimMode = personal;
+        markDirty();
+    }
+
+    /** After this personal team's claims changed: the party the player is in adds less (or more) to its limit. */
+    private void personalClaimsChanged() {
+        if (team.isPlayerTeam()) {
+            getTeamManager().getTeamForPlayerID(team.getId())
+                    .filter(Team::isPartyTeam)
+                    .ifPresent(party -> manager.getOrCreateData(party).updateLimits());
         }
     }
 
@@ -216,6 +568,7 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
         chunk.setClaimedTime(System.currentTimeMillis());
         NeoForge.EVENT_BUS.post(new ClaimedChunkEvent.AfterClaim(source, chunk));
         markDirty();
+        personalClaimsChanged();
         return chunk;
     }
 
@@ -232,8 +585,10 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
         if (checkOnly || !result.isSuccess()) {
             return result;
         }
+        ChunkTeamDataImpl owner = chunk.getTeamData();
         chunk.unclaim(source, true);
         markDirty();
+        owner.personalClaimsChanged();
         return chunk;
     }
 
@@ -288,6 +643,7 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
     }
 
     public void saveNow() {
+        processPendingSplits();
         if (shouldSave && SNBT.write(file, serializeNBT())) {
             shouldSave = false;
         }
@@ -414,11 +770,6 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
     }
 
     @Override
-    public boolean allowPVP() {
-        return team.getProperty(ChunkProperties.ALLOW_PVP);
-    }
-
-    @Override
     public boolean shouldHideClaims() {
         return team.getProperty(ChunkProperties.CLAIM_VISIBILITY) != PrivacyMode.PUBLIC;
     }
@@ -526,6 +877,17 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
                 }
             }
         }
+        if (team.isPartyTeam() && ClaimsWorldConfig.POOL_MEMBER_CHUNKS.get()) {
+            // Team pool: every member's unused chunks (allowance minus personal claims) added together.
+            long pool = 0;
+            for (UUID id : team.getMembers()) {
+                TeamMemberData m = memberData.get(id);
+                if (m != null) {
+                    pool += Math.max(0, m.getMaxClaims());
+                }
+            }
+            maxClaimChunks = (int) Math.min(Integer.MAX_VALUE, pool);
+        }
         if (ClaimsWorldConfig.HARD_TEAM_CLAIM_LIMIT.get() > 0) {
             maxClaimChunks = Math.min(maxClaimChunks, ClaimsWorldConfig.HARD_TEAM_CLAIM_LIMIT.get());
         }
@@ -544,7 +906,7 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
             TeamMemberData m = getTeamMemberData(p.getUUID());
             ChunkTeamDataImpl personal = manager.getPersonalData(p.getUUID());
             if (personal != null) {
-                m.setMaxClaims(ClaimsWorldConfig.getMaxClaimedChunks(personal, p));
+                m.setMaxClaims(contribution(personal, ClaimsWorldConfig.getMaxClaimedChunks(personal, p)));
                 m.setMaxForceLoads(ClaimsWorldConfig.getMaxForceLoadedChunks(personal, p));
             } else {
                 m.setMaxClaims(ClaimsWorldConfig.MAX_CLAIMED_CHUNKS.get());
@@ -552,18 +914,28 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
             }
             offline.remove(p.getUUID());
         }
-        if (!onlinePlayersOnly) {
-            // offline members: permissions are unknown until they log in, so use config defaults (+ their extras)
-            for (UUID id : offline) {
-                TeamMemberData m = getTeamMemberData(id);
-                ChunkTeamDataImpl personal = manager.getPersonalData(id);
-                int extraC = personal == null ? 0 : personal.getExtraClaimChunks();
+        // offline members: claim allowances come from stored data (playtime, remembered starting chunks, bonus), so
+        // they are always recomputed; force-load permissions are unknown until login, so those only get config defaults
+        // the first time
+        for (UUID id : offline) {
+            TeamMemberData m = getTeamMemberData(id);
+            ChunkTeamDataImpl personal = manager.getPersonalData(id);
+            m.setMaxClaims(personal == null ? ClaimsWorldConfig.getBaseClaimedChunks(this, null)
+                    : contribution(personal, ClaimsWorldConfig.getMaxClaimedChunks(personal, null)));
+            if (!onlinePlayersOnly) {
                 int extraF = personal == null ? 0 : personal.getExtraForceLoadChunks();
-                m.setMaxClaims(ClaimsWorldConfig.MAX_CLAIMED_CHUNKS.get() + extraC);
                 m.setMaxForceLoads(ClaimsWorldConfig.MAX_FORCE_LOADED_CHUNKS.get() + extraF);
             }
         }
         markDirty();
+    }
+
+    /** What a member adds to this team's limit: their allowance, minus their personal claims when this is a party. */
+    private int contribution(ChunkTeamDataImpl personal, int allowance) {
+        if (!team.isPartyTeam() || personal == this || !ClaimsWorldConfig.PERSONAL_CLAIMS_ENABLED.get()) {
+            return allowance;
+        }
+        return Math.max(0, allowance - personal.ownedChunks.size());
     }
 
     public void addMemberData(ServerPlayer player, ChunkTeamDataImpl personal) {
@@ -667,11 +1039,14 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
     /** Shows the owner of the chunk the player just entered on the action bar when it differs from the last one. */
     public void checkForChunkChange(ServerPlayer player, int chunkX, int chunkZ) {
         ClaimedChunkImpl chunk = manager.getChunk(new ChunkDimPos(player.level().dimension(), chunkX, chunkZ));
-        String ownerKey = chunk == null ? "-" : chunk.getTeamData().getTeamId().toString();
+        ClaimRegion region = chunk == null ? null : chunk.getRegion();
+        String ownerKey = chunk == null ? "-" : chunk.getTeamData().getTeamId() + (region == null ? "" : "#" + region.getId() + region.getName());
         String prev = lastChunkOwnerSeen.put(player.getUUID(), ownerKey);
         if (!ownerKey.equals(prev)) {
             if (chunk != null) {
-                player.displayClientMessage(chunk.getTeamData().getTeam().getColoredName(), true);
+                Component owner = chunk.getTeamData().getTeam().getColoredName();
+                player.displayClientMessage(region != null && region.hasName()
+                        ? Component.translatable("penguteams.claims.region.entered", owner, region.getDisplayComponent()) : owner, true);
             } else {
                 player.displayClientMessage(Component.translatable("wilderness").withStyle(ChatFormatting.DARK_GREEN), true);
             }
@@ -703,13 +1078,69 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
         SNBTCompoundTag tag = new SNBTCompoundTag();
         tag.putInt("max_claim_chunks", maxClaimChunks);
         tag.putInt("max_force_load_chunks", maxForceLoadChunks);
-        if (extraClaimChunks > 0 && !team.isPartyTeam()) {
+        if (extraClaimChunks != 0 && !team.isPartyTeam()) {
             tag.putInt("extra_claim_chunks", extraClaimChunks);
         }
         if (extraForceLoadChunks > 0 && !team.isPartyTeam()) {
             tag.putInt("extra_force_load_chunks", extraForceLoadChunks);
         }
         tag.putLong("last_login_time", lastLoginTime);
+        if (!marketPayouts.isEmpty()) {
+            CompoundTag mp = new CompoundTag();
+            marketPayouts.forEach(mp::putLong);
+            tag.put("market_payouts", mp);
+        }
+        if (!marketLog.isEmpty()) {
+            net.minecraft.nbt.ListTag ml = new net.minecraft.nbt.ListTag();
+            for (MarketLogEntry e : marketLog) {
+                CompoundTag et = new CompoundTag();
+                et.putLong("time", e.time());
+                et.putString("key", e.key());
+                net.minecraft.nbt.ListTag args = new net.minecraft.nbt.ListTag();
+                e.args().forEach(a -> args.add(net.minecraft.nbt.StringTag.valueOf(a)));
+                et.put("args", args);
+                ml.add(et);
+            }
+            tag.put("market_log", ml);
+            tag.putLong("market_log_seen", marketLogSeen);
+        }
+        if (!pendingDeals.isEmpty()) {
+            net.minecraft.nbt.ListTag dl = new net.minecraft.nbt.ListTag();
+            for (PendingDeal d : pendingDeals) {
+                CompoundTag dt = new CompoundTag();
+                dt.putInt("id", d.id());
+                dt.putString("team", d.team().toString());
+                dt.putInt("region", d.region());
+                dt.putInt("periods", d.periods());
+                dt.putString("terms", d.terms());
+                dt.putString("claim_name", d.claimName());
+                dt.putString("price", d.priceText());
+                dt.putBoolean("rent", d.rent());
+                dt.putLong("created", d.created());
+                dt.putLong("expires", d.expires());
+                dl.add(dt);
+            }
+            tag.put("pending_deals", dl);
+        }
+        if (nextDealId > 1) {
+            tag.putInt("next_deal_id", nextDealId);
+        }
+        if (team.isPlayerTeam()) {
+            tag.putLong("playtime_minutes", activePlayMinutes);
+            tag.putBoolean("playtime_credited", playtimeCredited);
+            if (rememberedStartingChunks >= 0) {
+                tag.putInt("starting_chunks", rememberedStartingChunks);
+            }
+            if (personalClaimMode) {
+                tag.putString("claim_mode", "personal");
+            }
+        }
+        if (!regions.isEmpty()) {
+            tag.putInt("next_region_id", nextRegionId);
+            SNBTCompoundTag r = new SNBTCompoundTag();
+            regions.forEach((id, region) -> r.put(String.valueOf(id), region.serializeNBT()));
+            tag.put("regions", r);
+        }
         CompoundTag chunks = new CompoundTag();
         for (ClaimedChunkImpl c : getClaimedChunks()) {
             String dim = c.getPos().dimension().location().toString();
@@ -748,8 +1179,65 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
         extraClaimChunks = tag.getInt("extra_claim_chunks");
         extraForceLoadChunks = tag.getInt("extra_force_load_chunks");
         lastLoginTime = tag.getLong("last_login_time");
+        marketPayouts.clear();
+        CompoundTag mp = tag.getCompound("market_payouts");
+        for (String k : mp.getAllKeys()) {
+            if (mp.getLong(k) > 0L) {
+                marketPayouts.put(k, mp.getLong(k));
+            }
+        }
+        marketLog.clear();
+        net.minecraft.nbt.ListTag ml = tag.getList("market_log", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        for (int i = 0; i < ml.size(); i++) {
+            CompoundTag et = ml.getCompound(i);
+            net.minecraft.nbt.ListTag args = et.getList("args", net.minecraft.nbt.Tag.TAG_STRING);
+            java.util.List<String> a = new java.util.ArrayList<>();
+            for (int j = 0; j < args.size(); j++) {
+                a.add(args.getString(j));
+            }
+            if (!et.getString("key").isEmpty()) {
+                marketLog.addLast(new MarketLogEntry(et.getLong("time"), et.getString("key"), java.util.List.copyOf(a)));
+            }
+        }
+        marketLogSeen = tag.getLong("market_log_seen");
+        pendingDeals.clear();
+        net.minecraft.nbt.ListTag dl = tag.getList("pending_deals", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        for (int i = 0; i < dl.size(); i++) {
+            CompoundTag dt = dl.getCompound(i);
+            try {
+                pendingDeals.add(new PendingDeal(dt.getInt("id"), UUID.fromString(dt.getString("team")), dt.getInt("region"),
+                        Math.max(1, dt.getInt("periods")), dt.getString("terms"), dt.getString("claim_name"), dt.getString("price"),
+                        dt.getBoolean("rent"), dt.getLong("created"), dt.getLong("expires")));
+            } catch (IllegalArgumentException ignored) {
+                // a damaged entry is dropped; nothing was paid for it
+            }
+        }
+        nextDealId = Math.max(tag.getInt("next_deal_id"), pendingDeals.stream().mapToInt(PendingDeal::id).max().orElse(0) + 1);
+        activePlayMinutes = tag.getLong("playtime_minutes");
+        playtimeCredited = tag.getBoolean("playtime_credited");
+        rememberedStartingChunks = tag.contains("starting_chunks") ? tag.getInt("starting_chunks") : -1;
+        personalClaimMode = "personal".equals(tag.getString("claim_mode"));
         canForceLoadChunks = null;
         clearClaimCaches();
+
+        regions.clear();
+        pendingSplitCheck.clear();
+        nextRegionId = Math.max(1, tag.getInt("next_region_id"));
+        CompoundTag regionTag = tag.getCompound("regions");
+        for (String key : regionTag.getAllKeys()) {
+            try {
+                int id = Integer.parseInt(key);
+                CompoundTag rt = regionTag.getCompound(key);
+                ResourceLocation dimId = ResourceLocation.tryParse(rt.getString("dimension"));
+                if (dimId == null || id <= 0) {
+                    continue;
+                }
+                regions.put(id, ClaimRegion.deserializeNBT(this, id, ResourceKey.create(Registries.DIMENSION, dimId), rt));
+                nextRegionId = Math.max(nextRegionId, id + 1);
+            } catch (NumberFormatException ex) {
+                ClaimsModule.LOGGER.warn("Skipping claim with invalid id '{}' in team {}", key, getTeamId());
+            }
+        }
 
         CompoundTag chunks = tag.getCompound("chunks");
         for (String dim : chunks.getAllKeys()) {
@@ -765,6 +1253,8 @@ public class ChunkTeamDataImpl implements ChunkTeamData {
                 manager.registerClaim(chunk.getPos(), chunk);
             }
         }
+        // claims whose chunks are all gone (edited files, older versions) are dropped
+        regions.values().removeIf(r -> r.chunks.isEmpty());
 
         memberData.clear();
         CompoundTag members = tag.getCompound("member_data");

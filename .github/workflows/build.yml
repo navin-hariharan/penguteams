@@ -1,0 +1,60 @@
+# Builds the mod on pull requests and on every branch except main (main is built by release.yml). The jar
+# (penguteams-<version>-dev.jar) stays downloadable on the run's page for 14 days. Nothing is published from here.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Check that gradlew is executable
+        run: |
+          # committing from Windows can drop the executable bit; Linux and Mac users then get "permission denied"
+          mode=$(git ls-files -s gradlew | cut -c1-6)
+          if [ "$mode" != "100755" ]; then
+            echo "::warning file=gradlew::gradlew is not executable in git (mode $mode). Fix: git update-index --chmod=+x gradlew"
+          fi
+          chmod +x gradlew
+
+      - name: Check the language files are merged
+        run: |
+          python3 tools/merge_resources.py
+          git diff --exit-code -- src/main/resources || { echo "::error::Run python3 tools/merge_resources.py after editing lang-src/ and commit the result."; exit 1; }
+
+      - name: Build
+        run: ./gradlew build --no-daemon
+
+      - name: Check the release scripts
+        run: |
+          python3 -m py_compile tools/release/version.py tools/release/changelog.py
+          python3 tools/release/version.py plan
+
+      - name: Upload the jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: penguteams-${{ github.sha }}
+          path: build/libs/penguteams-*.jar
+          if-no-files-found: error
+          retention-days: 14

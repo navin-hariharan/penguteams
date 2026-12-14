@@ -4,6 +4,8 @@ import com.mojang.authlib.GameProfile;
 import dev.penguteams.claims.api.TrustLevel;
 import dev.penguteams.claims.api.TrustedPlayer;
 import dev.penguteams.claims.data.ChunkTeamDataImpl;
+import dev.penguteams.claims.data.ClaimRegion;
+import dev.penguteams.claims.data.TrustTarget;
 import dev.penguteams.claims.data.ClaimedChunkImpl;
 import dev.penguteams.teams.api.TeamsAPI;
 import net.minecraft.ChatFormatting;
@@ -68,10 +70,22 @@ public final class ClaimActions {
 
     /** The user's authority over the team's trust list; {@code operator} = op level 2 or a web panel admin. */
     public static Authority authority(ChunkTeamDataImpl data, UUID actor, boolean operator) {
+        return authority((TrustTarget) data, actor, operator);
+    }
+
+    /** As above for a team or one named claim: permission trust in the claim also counts there. */
+    public static Authority authority(TrustTarget target, UUID actor, boolean operator) {
+        ChunkTeamDataImpl data = target.ownerData();
         if (operator || data.getTeam().getRankForPlayer(actor).isOfficerOrBetter()) {
             return Authority.FULL;
         }
-        return data.getTrustLevel(actor) == TrustLevel.MANAGER ? Authority.MANAGER : Authority.NONE;
+        return data.getTrustLevel(actor) == TrustLevel.MANAGER || target.getTrustLevel(actor) == TrustLevel.MANAGER
+                ? Authority.MANAGER : Authority.NONE;
+    }
+
+    /** Renaming a claim and changing its settings: the team's owner and officers, and operators. */
+    public static boolean canEditRegion(ClaimRegion region, UUID actor, boolean operator) {
+        return operator || region.ownerData().getTeam().getRankForPlayer(actor).isOfficerOrBetter();
     }
 
     /** Members, trusted players and operators may see who is trusted. */
@@ -81,13 +95,13 @@ public final class ClaimActions {
 
     /** Checks done before looking at any player; null when the user may go ahead. */
     @Nullable
-    public static Outcome checkManage(ChunkTeamDataImpl data, Authority authority) {
-        return authority.canManage() ? null : Outcome.fail("penguteams.claims.trust.no_permission", teamName(data));
+    public static Outcome checkManage(TrustTarget data, Authority authority) {
+        return authority.canManage() ? null : Outcome.fail("penguteams.claims.trust.no_permission", data.describe());
     }
 
     /** Like {@link #checkManage}, plus the rule that only full authority may grant {@link TrustLevel#MANAGER}. */
     @Nullable
-    public static Outcome checkGrant(ChunkTeamDataImpl data, Authority authority, TrustLevel level) {
+    public static Outcome checkGrant(TrustTarget data, Authority authority, TrustLevel level) {
         Outcome o = checkManage(data, authority);
         if (o == null && !authority.canGrant(level)) {
             o = Outcome.fail("penguteams.claims.trust.manager_only");
@@ -98,8 +112,9 @@ public final class ClaimActions {
     // ---------------------------------------------------------------- trust
 
     /** Gives {@code target} the level (adding or changing the entry), notifies the target when online and logs it. */
-    public static Outcome grant(MinecraftServer server, ChunkTeamDataImpl data, Authority authority, GameProfile actor, GameProfile target, TrustLevel level) {
-        Outcome pre = checkGrant(data, authority, level);
+    public static Outcome grant(MinecraftServer server, TrustTarget holder, Authority authority, GameProfile actor, GameProfile target, TrustLevel level) {
+        ChunkTeamDataImpl data = holder.ownerData();
+        Outcome pre = checkGrant(holder, authority, level);
         if (pre != null) {
             return pre;
         }
@@ -111,70 +126,76 @@ public final class ClaimActions {
         if (data.getTeam().getRankForPlayer(id).isMemberOrBetter()) {
             return Outcome.fail("penguteams.claims.trust.is_member", name, teamName(data));
         }
-        TrustLevel current = data.getTrustLevel(id);
+        TrustLevel current = holder.getTrustLevel(id);
         if (current == level) {
-            return Outcome.fail("penguteams.claims.trust.already", name, level.getDisplayName(), teamName(data));
+            return Outcome.fail("penguteams.claims.trust.already", name, level.getDisplayName(), holder.describe());
         }
         if (current != null && !authority.canChange(current)) {
             return Outcome.fail("penguteams.claims.trust.manager_protected", name);
         }
-        data.setTrust(id, target.getName(), level);
+        holder.setTrust(id, target.getName(), level);
         notifyPlayer(server, id, Component.translatable("penguteams.claims.trust.notify_granted",
-                playerName(actor.getName()), level.getDisplayName(), teamName(data)));
-        ClaimsModule.LOGGER.info("{} gave {} {} trust in the claims of team {}", actor.getName(), target.getName(),
-                level.getSerializedName(), data.getTeam().getShortName());
+                playerName(actor.getName()), level.getDisplayName(), holder.describe()));
+        ClaimsModule.LOGGER.info("{} gave {} {} trust in {} of team {}", actor.getName(), target.getName(),
+                level.getSerializedName(), holder instanceof ClaimRegion r ? "claim #" + r.getId() : "all claims", data.getTeam().getShortName());
         return Outcome.ok(1, current == null
-                ? Component.translatable("penguteams.claims.trust.granted", name, level.getDisplayName(), teamName(data))
-                : Component.translatable("penguteams.claims.trust.changed", name, current.getDisplayName(), level.getDisplayName(), teamName(data)));
+                ? Component.translatable("penguteams.claims.trust.granted", name, level.getDisplayName(), holder.describe())
+                : Component.translatable("penguteams.claims.trust.changed", name, current.getDisplayName(), level.getDisplayName(), holder.describe()));
     }
 
     /** Removes {@code target}'s trust, notifies the target when online and logs it. */
-    public static Outcome revoke(MinecraftServer server, ChunkTeamDataImpl data, Authority authority, GameProfile actor, GameProfile target) {
-        Outcome pre = checkManage(data, authority);
+    public static Outcome revoke(MinecraftServer server, TrustTarget holder, Authority authority, GameProfile actor, GameProfile target) {
+        ChunkTeamDataImpl data = holder.ownerData();
+        Outcome pre = checkManage(holder, authority);
         if (pre != null) {
             return pre;
         }
         UUID id = target.getId();
         MutableComponent name = playerName(target.getName());
-        TrustLevel current = data.getTrustLevel(id);
+        TrustLevel current = holder.getTrustLevel(id);
         if (current == null) {
-            return Outcome.fail("penguteams.claims.untrust.not_trusted", name, teamName(data));
+            if (holder != data && data.getTrustLevel(id) != null) {
+                return Outcome.fail("penguteams.claims.untrust.team_wide", name, teamName(data), target.getName());
+            }
+            return Outcome.fail("penguteams.claims.untrust.not_trusted", name, holder.describe());
         }
         if (!authority.canChange(current)) {
             return Outcome.fail("penguteams.claims.trust.manager_protected", name);
         }
-        data.setTrust(id, target.getName(), null);
-        notifyPlayer(server, id, Component.translatable("penguteams.claims.untrust.notify_removed", playerName(actor.getName()), teamName(data)));
-        ClaimsModule.LOGGER.info("{} removed the trust of {} in the claims of team {}", actor.getName(), target.getName(), data.getTeam().getShortName());
-        return Outcome.ok(1, Component.translatable("penguteams.claims.untrust.removed", name, teamName(data)));
+        holder.setTrust(id, target.getName(), null);
+        notifyPlayer(server, id, Component.translatable("penguteams.claims.untrust.notify_removed", playerName(actor.getName()), holder.describe()));
+        ClaimsModule.LOGGER.info("{} removed the trust of {} in {} of team {}", actor.getName(), target.getName(),
+                holder instanceof ClaimRegion r ? "claim #" + r.getId() : "all claims", data.getTeam().getShortName());
+        return Outcome.ok(1, Component.translatable("penguteams.claims.untrust.removed", name, holder.describe()));
     }
 
     /**
      * Removes every entry the user may remove (managers stay when the user only has {@link Authority#MANAGER});
      * {@code note} then says how many were kept.
      */
-    public static Outcome revokeAll(MinecraftServer server, ChunkTeamDataImpl data, Authority authority, GameProfile actor) {
-        Outcome pre = checkManage(data, authority);
+    public static Outcome revokeAll(MinecraftServer server, TrustTarget holder, Authority authority, GameProfile actor) {
+        ChunkTeamDataImpl data = holder.ownerData();
+        Outcome pre = checkManage(holder, authority);
         if (pre != null) {
             return pre;
         }
-        if (data.getTrustedPlayers().isEmpty()) {
-            return Outcome.fail("penguteams.claims.trustlist.empty", teamName(data));
+        if (holder.getTrustedPlayers().isEmpty()) {
+            return Outcome.fail("penguteams.claims.trustlist.empty", holder.describe());
         }
         int removed = 0;
         int kept = 0;
-        for (TrustedPlayer entry : new ArrayList<>(data.getTrustedPlayers().values())) {
+        for (TrustedPlayer entry : new ArrayList<>(holder.getTrustedPlayers().values())) {
             if (!authority.canChange(entry.level())) {
                 kept++;
                 continue;
             }
-            data.setTrust(entry.id(), entry.name(), null);
+            holder.setTrust(entry.id(), entry.name(), null);
             removed++;
-            notifyPlayer(server, entry.id(), Component.translatable("penguteams.claims.untrust.notify_removed", playerName(actor.getName()), teamName(data)));
+            notifyPlayer(server, entry.id(), Component.translatable("penguteams.claims.untrust.notify_removed", playerName(actor.getName()), holder.describe()));
         }
         ClaimsModule.LOGGER.info("{} removed {} trusted players from the claims of team {}", actor.getName(), removed, data.getTeam().getShortName());
         Component note = kept > 0 ? Component.translatable("penguteams.claims.untrust.kept_managers", kept).withStyle(ChatFormatting.GRAY) : null;
-        return new Outcome(true, removed, Component.translatable("penguteams.claims.untrust.all", removed, teamName(data)), note);
+        return new Outcome(true, removed, Component.translatable("penguteams.claims.untrust.all", removed, holder.describe()), note);
     }
 
     /** The player's current name if the server knows it, else the name stored with the trust entry. */

@@ -45,7 +45,7 @@ public interface Protection {
         if (data.canPlayerUse(player, ChunkProperties.BLOCK_INTERACT_MODE)) {
             return ProtectionPolicy.ALLOW;
         }
-        TrustLevel trust = data.getPlayerTrust(player);
+        TrustLevel trust = chunk.getPlayerTrust(player);
         // the block entity is only looked at for players below BUILD trust
         return trust != null && (trust.isAtLeast(TrustLevel.BUILD) || trust.isAtLeast(TrustLevel.requiredToUseBlock(player.level(), pos)))
                 ? ProtectionPolicy.ALLOW : ProtectionPolicy.CHECK;
@@ -91,8 +91,7 @@ public interface Protection {
 
     /** The team's privacy property allows the player, or the player has at least {@code trust} in the team's claims. */
     static boolean allows(ServerPlayer player, ClaimedChunk chunk, PrivacyProperty property, TrustLevel trust) {
-        ChunkTeamData data = chunk.getTeamData();
-        return data.canPlayerUse(player, property) || data.hasTrust(player, trust);
+        return chunk.getTeamData().canPlayerUse(player, property) || chunk.hasTrust(player, trust);
     }
 
     static boolean isFood(ItemStack stack) {

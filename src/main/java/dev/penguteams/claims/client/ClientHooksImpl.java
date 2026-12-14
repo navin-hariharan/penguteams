@@ -105,6 +105,14 @@ final class ClientHooksImpl {
         ChunkScreen.openChunkScreen(team);
     }
 
+    static void onMarketPanel(String json) {
+        dev.penguteams.claims.client.gui.MarketScreen.receive(json);
+    }
+
+    static void onClaimPanel(String json) {
+        dev.penguteams.claims.client.gui.ClaimPanelScreen.receive(json);
+    }
+
     static boolean skipBlockForMapHeight(BlockState state) {
         return ColorMapLoader.isIgnored(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
     }

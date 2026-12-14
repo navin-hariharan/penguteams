@@ -53,6 +53,7 @@ public final class ClaimsClient {
         bus.addListener(client::onCustomClick);
         bus.addListener(client::onSidebarButtonCreated);
         bus.addListener(client::onTeamPropertiesChanged);
+        ClaimMapInfoCache.addColorListener(() -> dev.penguteams.claims.client.map.MapManager.getInstance().ifPresent(m -> m.updateAllRegions(false)));
         bus.addListener((MapIconEvent.Minimap e) -> client.collectMapIcons(e));
         bus.addListener((MapIconEvent.LargeMap e) -> client.collectMapIcons(e));
         bus.addListener(InWorldRenderer.INSTANCE::onRenderLevel);

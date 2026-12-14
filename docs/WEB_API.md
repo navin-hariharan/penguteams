@@ -41,7 +41,7 @@ game refuses return 200 with `{"ok": false, "message": "<translated reason>"}`; 
 - `POST /api/logout` → `{ok:true}` (clears cookie)
 - `GET /api/state` → `{ "self": PlayerDTO, "team": TeamDTO, "invites": [TeamRefDTO],
   "limits": {"claims": {"used": n, "max": n}, "forceLoads": {"used": n, "max": n}},
-  "settings": {"pvpMode": "always|never|per_team", "partyLimitMode": "…", "maxPartySize": n} }`
+  "settings": {"partyLimitMode": "…", "maxPartySize": n} }`
 - `GET /api/players` → `[PlayerDTO]` (every known player)
 - `GET /api/events` → `text/event-stream`; events `team`, `claims`, `chat`, `players`, `trust` each with
   data `{"teamId": "…"}`/`{"dim": "…"}`; the client simply refetches what changed. `trust` fires whenever a
@@ -61,7 +61,7 @@ game refuses return 200 with `{"ok": false, "message": "<translated reason>"}`; 
   "members":  [{"uuid","name","rank","online":bool}],
   "allies":   [{"uuid","name","online":bool}],
   "invited":  [{"uuid","name","online":bool}],
-  "properties": [{"id":"penguteams:allow_pvp","type":"boolean|int|double|string|color|enum|privacy_mode|string_list|string_set",
+  "properties": [{"id":"penguteams:allow_explosions","type":"boolean|int|double|string|color|enum|privacy_mode|string_list|string_set",
                   "value": <json>, "default": <json>, "editable": bool, "options": ["…"]?, "min": n?, "max": n?}],
   "claims": {"claimed": n, "forceLoaded": n, "maxClaims": n, "maxForceLoads": n},
   "lives": {"enabled": bool, "remaining": n, "max": n} }
@@ -72,6 +72,26 @@ game refuses return 200 with `{"ok": false, "message": "<translated reason>"}`; 
   · `/transfer` `{player}` · `/allies/add` `{player}` · `/allies/remove` `{player}`
   · `/join` `{}` · `/decline` `{}` · `/leave` `{}` (owner of a 1-member party = disband)
   (`player` is a name or UUID string.)
+- `POST /api/teams/{id}/alliance` `{action: request|accept|decline|end, team: <party id or name>}` (officers of party {id}).
+  `GET /api/teams/{id}` of a party includes `alliances: {allied, outgoing, incoming: [TeamRefDTO], canManage, max}`.
+- `GET /api/teams/{id}/allychat?since=<ms>`: ally chat lines of party {id} `[{sender, senderName, party, partyName, date, text}]`;
+  `POST /api/teams/{id}/allychat` `{text}` sends one (members; the party needs at least one alliance). SSE event `allychat`
+  `{teamId, parties: [ids]}`.
+- `POST /api/teams/{id}/war` `{action: declare|accept|decline, team: <party id or name>, minutes}` (officers).
+  `GET /api/teams/{id}` of a party includes `war: {enabled, enemy: TeamRefDTO|null, start, end, incoming, outgoing:
+  [TeamRefDTO + minutes, expires], canManage, minMinutes, maxMinutes}`.
+- Claims (`RegionDTO`) carry `listing: {kind: sale|rent, item, itemName, count, periodDays, maxPeriods, open, seller,
+  rented, renter, mine, paidUntil, terms, periodsLeft, held, heldByMe, heldFor, heldUntil}` or null (`heldFor` only for
+  owners); `flags` also has `messages` (entry messages).
+- `POST /api/regions/{team}/{claim}/listing` `{kind, item, count, days, maxPeriods}`, `POST …/unlist`,
+  `POST …/buy` `{periods, terms}` accepts a deal: nothing is paid; the player confirms and pays in game. Refused when
+  `terms` (from the listing) no longer match. Answers `{ok, pending: true, online, message}`.
+- `GET /api/market` → `{enabled, online, offers: [RegionDTO], mine: [RegionDTO], payouts: [{item, itemName, count}],
+  deals: [{id, claim, price, rent, periods, created, expires, valid, team, region}], log: [{time, text}], holdHours,
+  maxPrice, maxPeriodDays, maxPeriods}`; `POST /api/market/collect` (online only);
+  `POST /api/market/deals/{id}/cancel`.
+- `GET /api/my/claims` adds `idleDays` and, per group, `expiry: {releaseAt, lastActive, online}` when claims expire;
+  `GET /api/admin/teams` adds `releaseAt`.
 - `GET /api/teams/{id}/messages?since=<millis>` → `[{"sender","senderName","date","text"}]` (`text` is plain text)
 - `POST /api/teams/{id}/messages` `{text}` (members only; behaves exactly like in-game team chat)
 
@@ -118,11 +138,29 @@ means op level ≥ 2 or a panel admin. Levels (ids): `access` < `container` < `b
 - `/ignoreclaims` has no endpoint on purpose: it toggles a bypass for the player's character in game, which nothing
   in the panel needs (admin actions in the panel already override claim ownership).
 
+### Named claims, claim mode and allowance
+- `GET /api/my/claims` → `{"groups": [{"kind": "personal"|"team", "team", "regions": [RegionDTO], "claimed", "limit", "pool"?}],
+  "colors": [{"kind": "personal"|"team", "team": TeamRefDTO, "canColor"}], "mode": "personal"|"team"|null, "personalClaimsEnabled", "allowance"}`. `pool` (parties only):
+  `{"mode": "pool"|"largest"|…, "used", "limit", "hardCap", "members": [{"uuid","name","online","allowance","personalUsed","contribution"}]}`.
+- `POST /api/my/claim-mode` `{"mode": "personal"|"team"}`
+- `POST /api/teams/{id}/color` `{"color": "#RRGGBB"|dye name|"random"}` → `{ok, color, message}`: claim colour on every map. Your own personal team, your party (officers and owner) or any team (admins).
+- `GET /api/teams/{id}/regions` → `[RegionDTO]`
+- `GET /api/regions/{team}/{claim}` → RegionDTO + `{"canSeeTrust","canManageTrust","canTransfer","trusted","teamTrusted","myTrust","myTeamTrust","member","levels"}`
+- `POST /api/regions/{team}/{claim}/rename` `{name}` (empty clears) · `/settings` `{"flags": {"explosions": "allow|deny|default"}, "public": "none|access|container|build", "color": "#RRGGBB"|name|null}` (null resets to the owner's colour)
+  · `/trust` `{player, level}` · `/trust/remove` `{player}` · `/trust/clear` · `/abandon` · `/transfer` `{team}` (admin; team id, team name or player name)
+- RegionDTO: `{id, name, displayName, team, personal, color (own colour or null), effectiveColor, dim, dimName, chunks, forceLoaded, x, z, chunkX, chunkZ, created, public, flags: {id: {value, teamDefault}}, trustedCount, canEdit}`
+- `GET /api/claims` chunks carry `claim` (claim id) and `teams[id].claims` maps ids to names; `teams[id].claimColors` maps ids of claims with their own colour to `#rrggbb`.
+- Rate limit: 40 POSTs per session and minute.
+
 ### Admin (admin sessions only)
 - `GET /api/admin/teams` → `[TeamRefDTO + {"claimed","forceLoaded","owner","lastActive"}]` (all teams)
 - `POST /api/admin/teams/{id}/delete` · `/unclaim-all` · `/unload-all`
 - `POST /api/admin/server-team` `{name, description, color}`
 - `POST /api/admin/players/{uuid}/limits` `{"extraClaims": n, "extraForceLoads": n}`
+- `GET /api/admin/players/{uuid}/allowance` · `POST …/allowance` `{"action": "give|take|set|set_bonus", "chunks": n}` · `POST …/playtime` `{"hours": h, "mode": "set|add"}`
+- `GET /api/admin/wars` → `[{"a": TeamRefDTO, "b": TeamRefDTO, "start", "end"}]` · `POST /api/admin/wars/end` `{team}`
+- `POST /api/admin/world` `{"action": "unclaim_everything"|"unload_everything"|"unclaim_dimension", "dimension"?}`
+- `POST /api/admin/teams/{id}/members` `{"action": "add"|"remove"|"owner", "player"}` (parties; adds without an invitation)
 - `GET /api/admin/config` → `{"chunks": {key: value…}, "teams": {…}, "web": {…}}` (read-only snapshot)
 
 ## Frontend requirements

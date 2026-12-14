@@ -1,5 +1,6 @@
 package dev.penguteams.teams.config;
 
+import dev.penguteams.core.snbt.config.BooleanValue;
 import dev.penguteams.core.snbt.config.IntValue;
 import dev.penguteams.core.snbt.config.SNBTConfig;
 
@@ -27,6 +28,19 @@ public final class TeamsServerConfig {
     public static final IntValue MAX_TEAM_SIZE = CONFIG.addInt("max_party_size", 0, 0, Integer.MAX_VALUE)
             .comment("When above 0, the most members a party may have; 0 means unlimited.",
                     "Parties that are already larger when this is lowered keep their members but cannot invite more.");
+
+    public static final IntValue MAX_ALLIANCES = CONFIG.addInt("max_alliances", 3, 0, Integer.MAX_VALUE)
+            .comment("When above 0, the most other parties a party may be allied with; 0 means unlimited.");
+
+    public static final BooleanValue WARS_ENABLED = CONFIG.addBoolean("wars_enabled", true)
+            .comment("Party wars: an officer declares war on another party, an officer of that party accepts, and for the chosen time",
+                    "members of the two parties can break, place and open things in each other's claims.");
+    public static final IntValue MIN_WAR_MINUTES = CONFIG.addInt("min_war_minutes", 30, 1, 10080)
+            .comment("Shortest war a party may declare, in minutes.");
+    public static final IntValue MAX_WAR_MINUTES = CONFIG.addInt("max_war_minutes", 120, 1, 10080)
+            .comment("Longest war a party may declare, in minutes.");
+    public static final IntValue WAR_COOLDOWN_HOURS = CONFIG.addInt("war_cooldown_hours", 24, 0, 8760)
+            .comment("After a war, the same two parties can't start another war for this many hours (0: no wait).");
 
     private TeamsServerConfig() {
     }

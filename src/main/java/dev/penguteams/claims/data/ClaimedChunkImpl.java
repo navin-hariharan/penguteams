@@ -18,6 +18,10 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import dev.penguteams.claims.api.TrustLevel;
+import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Server-side claimed chunk. Serialised as {@code {x, z, time, force_loaded?, expiry_time?}} in the owning team's
@@ -29,6 +33,11 @@ public class ClaimedChunkImpl implements ClaimedChunk {
     private long time;
     private long forceLoaded;
     private long forceLoadExpiryTime;
+    /** The named claim this chunk is part of; set when the chunk is registered with its team. */
+    @Nullable
+    ClaimRegion region;
+    /** Region id read from disk, resolved when the chunk is registered (-1 = none). */
+    int savedRegionId = -1;
 
     public ClaimedChunkImpl(ChunkTeamDataImpl teamData, ChunkDimPos pos) {
         this.teamData = teamData;
@@ -45,11 +54,13 @@ public class ClaimedChunkImpl implements ClaimedChunk {
     public void setTeamData(ChunkTeamDataImpl newData) {
         ChunkTeamDataImpl old = teamData;
         boolean registered = old.getManager().isRegistered(this);
+        ClaimRegion template = region;
         old.removeOwnedChunk(this);
         old.clearClaimCaches();
         teamData = newData;
+        region = null;
         if (registered) {
-            newData.addOwnedChunk(this);
+            newData.addOwnedChunk(this, template);
         }
         newData.clearClaimCaches();
         newData.getManager().clearForceLoadedCache();
@@ -124,12 +135,43 @@ public class ClaimedChunkImpl implements ClaimedChunk {
         level.getChunkSource().save(false);
     }
 
-    public boolean allowExplosions() {
-        return teamData.canExplosionsDamageTerrain();
+    /** The named claim this chunk belongs to (null only while it isn't registered). */
+    @Nullable
+    public ClaimRegion getRegion() {
+        return region;
     }
 
+    @Nullable
+    @Override
+    public TrustLevel getPlayerTrust(ServerPlayer player) {
+        TrustLevel best = teamData.getPlayerTrust(player);
+        ClaimRegion r = region;
+        if (r != null) {
+            // machines (fake players) never inherit trust, public trust included: they follow the team's fake-player settings
+            if (!(player instanceof FakePlayer)) {
+                best = max(best, r.getTrustLevel(player.getUUID()));
+                best = max(best, r.getPublicTrust());
+            }
+        }
+        return best;
+    }
+
+    @Nullable
+    private static TrustLevel max(@Nullable TrustLevel a, @Nullable TrustLevel b) {
+        if (a == null) {
+            return b;
+        }
+        return b == null || a.isAtLeast(b) ? a : b;
+    }
+
+    @Override
+    public boolean allowExplosions() {
+        return region == null ? teamData.canExplosionsDamageTerrain() : region.getFlag(ClaimRegion.Flag.EXPLOSIONS).get(teamData.canExplosionsDamageTerrain());
+    }
+
+    @Override
     public boolean allowMobGriefing() {
-        return teamData.allowMobGriefing();
+        return region == null ? teamData.allowMobGriefing() : region.getFlag(ClaimRegion.Flag.MOB_GRIEFING).get(teamData.allowMobGriefing());
     }
 
     /** Sends this chunk's state to every player (anonymised for players who may not see the owner's claims). */
@@ -195,6 +237,9 @@ public class ClaimedChunkImpl implements ClaimedChunk {
         if (forceLoadExpiryTime > 0L) {
             tag.putLong("expiry_time", forceLoadExpiryTime);
         }
+        if (region != null) {
+            tag.putInt("claim", region.getId());
+        }
         return tag;
     }
 
@@ -203,6 +248,7 @@ public class ClaimedChunkImpl implements ClaimedChunk {
         chunk.time = tag.getLong("time");
         chunk.forceLoaded = tag.getLong("force_loaded");
         chunk.forceLoadExpiryTime = tag.getLong("expiry_time");
+        chunk.savedRegionId = tag.contains("claim") ? tag.getInt("claim") : -1;
         return chunk;
     }
 }

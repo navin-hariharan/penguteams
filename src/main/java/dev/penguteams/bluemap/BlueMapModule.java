@@ -49,6 +49,7 @@ public final class BlueMapModule {
         NeoForge.EVENT_BUS.addListener(PlayerChangedTeamEvent.class, refresh::accept);
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedInEvent.class, refresh::accept);
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedOutEvent.class, refresh::accept);
+        NeoForge.EVENT_BUS.addListener(dev.penguteams.claims.api.event.ClaimRegionChangedEvent.class, refresh::accept);
     }
 
     private static void with(Consumer<BlueMapService> action) {

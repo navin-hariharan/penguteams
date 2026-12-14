@@ -6,7 +6,6 @@ import dev.penguteams.claims.data.AllyMode;
 import dev.penguteams.claims.data.ClaimedChunkManagerImpl;
 import dev.penguteams.claims.data.ForceLoadMode;
 import dev.penguteams.claims.data.PartyLimitMode;
-import dev.penguteams.claims.data.PvPMode;
 import dev.penguteams.claims.integration.PermissionsHelper;
 import dev.penguteams.claims.util.DimensionFilter;
 import dev.penguteams.core.config.NameMap;
@@ -41,8 +40,6 @@ public final class ClaimsWorldConfig {
             .comment("Turn off every kind of claim protection. Claims then only serve for force-loading and map display.");
     public static final EnumValue<AllyMode> ALLY_MODE = CONFIG.addEnum("ally_mode", AllyMode.NAME_MAP)
             .comment("DEFAULT uses the team ally lists; FORCED_ALL treats everybody as allied; FORCED_NONE treats nobody as allied.");
-    public static final EnumValue<PvPMode> PVP_MODE = CONFIG.addEnum("pvp_mode", PvPMode.NAME_MAP)
-            .comment("PvP inside claimed chunks: ALWAYS allowed, NEVER allowed, or PER_TEAM (each team's 'Allow PvP' setting decides).");
     public static final BooleanValue NO_WILDERNESS = CONFIG.addBoolean("no_wilderness", false)
             .comment("When true, blocks can only be edited or used inside claimed chunks.");
     public static final StringListValue NO_WILDERNESS_DIMENSIONS = CONFIG.addStringList("no_wilderness_dimensions", Collections.emptyList())
@@ -101,6 +98,43 @@ public final class ClaimsWorldConfig {
             .comment("How a party's claim and force-load limits are worked out:",
                     "LARGEST: the biggest limit of any member", "SUM: all members' limits added together",
                     "OWNER: only the owner's limits", "AVERAGE: the mean of the members' limits");
+    public static final BooleanValue POOL_MEMBER_CHUNKS = CLAIMING.addBoolean("pool_member_chunks", true)
+            .comment("Team claim pool: a party may claim the total of every member's unused chunks",
+                    "(each member's allowance minus their personal claims), up to hard_team_claim_limit.",
+                    "When on, party_limit_mode only decides force-load limits. Turn off to use party_limit_mode for claims too.");
+    public static final BooleanValue MARKET_ENABLED = CLAIMING.addBoolean("market_enabled", true)
+            .comment("Players may sell and rent out their claims for items (/claimsell, /claimrent, /claimbuy, /claimmarket, web panel Market).");
+    public static final IntValue MARKET_HOLD_HOURS = CLAIMING.addInt("market_hold_hours", 24, 0, 24 * 14)
+            .comment("When a player accepts a claim deal on the web, the claim is held for them this many hours while they", "log in to confirm it in game (nobody else can buy or rent it meanwhile). 0 = no hold: first to confirm wins.");
+    public static final BooleanValue ENTRY_MESSAGES = CLAIMING.addBoolean("entry_messages", true)
+            .comment("Show \"Entering <claim> (<team>)\" / \"Leaving\" above the hotbar when players walk into or out of claims.",
+                    "Claim owners can turn it off per claim (the claim's \"messages\" setting).");
+
+    public static final SNBTConfig PLAYTIME_CLAIMS = CONFIG.addGroup("playtime_claims");
+    public static final BooleanValue PLAYTIME_ENABLED = PLAYTIME_CLAIMS.addBoolean("enabled", true)
+            .comment("Players start with a small claim allowance and earn more chunks by playing.",
+                    "When on, 'starting_chunks' replaces claiming.max_claimed_chunks as the base allowance.");
+    public static final IntValue PLAYTIME_STARTING_CHUNKS = PLAYTIME_CLAIMS.addInt("starting_chunks", 9, 0, Integer.MAX_VALUE)
+            .comment("Chunks every player may claim from the start.", "Per-player / per-group override: permission node 'penguteams.claims.max_claimed'.");
+    public static final DoubleValue PLAYTIME_CHUNKS_PER_HOUR = PLAYTIME_CLAIMS.addDouble("chunks_per_hour", 2D, 0D, 1000D)
+            .comment("Chunks earned per hour of active (non-AFK) play.");
+    public static final IntValue PLAYTIME_MAX_CHUNKS = PLAYTIME_CLAIMS.addInt("max_chunks", 200, 0, Integer.MAX_VALUE)
+            .comment("Playtime stops adding chunks once starting + earned chunks reach this. 0 means no cap.",
+                    "Bonus chunks given by admins come on top of this.");
+    public static final IntValue PLAYTIME_AFK_MINUTES = PLAYTIME_CLAIMS.addInt("afk_minutes", 5, 1, 1440)
+            .comment("A player who hasn't moved or looked around for this many minutes stops earning playtime.");
+    public static final BooleanValue PLAYTIME_CREDIT_EXISTING = PLAYTIME_CLAIMS.addBoolean("credit_existing_playtime", true)
+            .comment("The first time a player is seen, count the playtime Minecraft already recorded for them (AFK time included).");
+    public static final BooleanValue PLAYTIME_NOTIFY = PLAYTIME_CLAIMS.addBoolean("notify_on_earn", true)
+            .comment("Tell players in chat when they earn more claim chunks.");
+
+    public static final SNBTConfig PERSONAL_CLAIMS = CONFIG.addGroup("personal_claims");
+    public static final BooleanValue PERSONAL_CLAIMS_ENABLED = PERSONAL_CLAIMS.addBoolean("enabled", true)
+            .comment("Party members can keep personal claims (switch with /claimmode personal | team).",
+                    "Chunks a member uses for personal claims are taken out of what they add to the party's limit.");
+    public static final BooleanValue MOVE_CLAIMS_ON_PARTY_JOIN = PERSONAL_CLAIMS.addBoolean("move_claims_to_party_on_join", false)
+            .comment("true: a player's claims move to the party when they join it (the old FTB behaviour).",
+                    "false: they stay personal claims.");
 
     public static final SNBTConfig FORCE_LOADING = CONFIG.addGroup("force_loading");
     public static final EnumValue<ForceLoadMode> FORCE_LOAD_MODE = FORCE_LOADING.addEnum("force_load_mode", ForceLoadMode.NAME_MAP)
@@ -147,8 +181,6 @@ public final class ClaimsWorldConfig {
             .comment("Initial claim visibility on the map.");
     public static final EnumValue<PrivacyMode> DEF_PLAYER_VISIBILITY = TEAM_PROP_DEFAULTS.addEnum("def_player_visibility", PrivacyMode.NAME_MAP, PrivacyMode.ALLIES)
             .comment("Initial long-range location visibility on the map.");
-    public static final BooleanValue DEF_PVP = TEAM_PROP_DEFAULTS.addBoolean("def_pvp", true)
-            .comment("Initial value of the team setting 'Allow PvP'.");
 
     private ClaimsWorldConfig() {
     }
@@ -158,8 +190,42 @@ public final class ClaimsWorldConfig {
     }
 
     public static int getMaxClaimedChunks(ChunkTeamData playerData, @Nullable ServerPlayer player) {
-        int base = player != null ? PermissionsHelper.getMaxClaimedChunks(player, MAX_CLAIMED_CHUNKS.get()) : MAX_CLAIMED_CHUNKS.get();
-        return base + playerData.getExtraClaimChunks();
+        return Math.max(0, getBaseClaimedChunks(playerData, player) + playerData.getExtraClaimChunks());
+    }
+
+    /** Allowance without admin bonus: the config / permission base, plus playtime chunks when that is on. */
+    public static int getBaseClaimedChunks(ChunkTeamData playerData, @Nullable ServerPlayer player) {
+        if (!PLAYTIME_ENABLED.get()) {
+            return player != null ? PermissionsHelper.getMaxClaimedChunks(player, MAX_CLAIMED_CHUNKS.get()) : MAX_CLAIMED_CHUNKS.get();
+        }
+        int start = getStartingChunks(playerData, player);
+        long total = start + getPlaytimeChunks(playerData);
+        int cap = PLAYTIME_MAX_CHUNKS.get();
+        if (cap > 0) {
+            total = Math.min(total, Math.max(cap, start));
+        }
+        return (int) Math.min(Integer.MAX_VALUE, total);
+    }
+
+    /** Starting chunks: the permission node if set (remembered for offline use), else the config. */
+    public static int getStartingChunks(ChunkTeamData playerData, @Nullable ServerPlayer player) {
+        if (player != null && playerData instanceof dev.penguteams.claims.data.ChunkTeamDataImpl impl) {
+            int start = PermissionsHelper.getMaxClaimedChunks(player, PLAYTIME_STARTING_CHUNKS.get());
+            impl.rememberStartingChunks(start == PLAYTIME_STARTING_CHUNKS.get() ? -1 : start);
+            return start;
+        }
+        if (playerData instanceof dev.penguteams.claims.data.ChunkTeamDataImpl impl && impl.getRememberedStartingChunks() >= 0) {
+            return impl.getRememberedStartingChunks();
+        }
+        return PLAYTIME_STARTING_CHUNKS.get();
+    }
+
+    /** Whole chunks earned by playtime so far (uncapped). */
+    public static long getPlaytimeChunks(ChunkTeamData playerData) {
+        if (!(playerData instanceof dev.penguteams.claims.data.ChunkTeamDataImpl impl)) {
+            return 0L;
+        }
+        return (long) Math.floor(impl.getActivePlayMinutes() / 60D * PLAYTIME_CHUNKS_PER_HOUR.get());
     }
 
     public static int getMaxForceLoadedChunks(ChunkTeamData playerData, @Nullable ServerPlayer player) {

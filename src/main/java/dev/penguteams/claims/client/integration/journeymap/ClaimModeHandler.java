@@ -1,6 +1,9 @@
 package dev.penguteams.claims.client.integration.journeymap;
 
 import dev.penguteams.PenguTeams;
+import dev.penguteams.claims.client.gui.ClaimPanelScreen;
+import dev.penguteams.claims.client.gui.ClaimPanelState;
+import dev.penguteams.claims.net.ClaimPanelRequestPayload;
 import dev.penguteams.claims.client.gui.ChunkScreen;
 import dev.penguteams.claims.net.RequestChunkChangePayload;
 import dev.penguteams.claims.net.RequestChunkChangePayload.ChunkChangeOp;
@@ -59,6 +62,7 @@ import java.util.Set;
  */
 final class ClaimModeHandler {
     static final ResourceLocation ICON = PenguTeams.id("textures/gui/journeymap/claim_mode.png");
+    static final ResourceLocation PERSONAL_ICON = PenguTeams.id("textures/gui/journeymap/personal_mode.png");
     private static final int MAX_SELECTION = 1024;
     private static final int PREVIEW_ORDER = 200;
 
@@ -107,6 +111,23 @@ final class ClaimModeHandler {
             button.setTooltip(I18n.get("penguteams.claims.journeymap.claim_mode.tooltip").split("\n"));
         } catch (Throwable ex) {
             logOnce("Could not add the claim mode button to JourneyMap", ex);
+        }
+        // "Just me" toggle: whether new claims become personal claims (party members only)
+        try {
+            requestPanelInfo();
+            if (!"none".equals(ClaimPanelState.mode())) {
+                IThemeButton personal = event.getThemeButtonDisplay().addThemeToggleButton(
+                        I18n.get("penguteams.claims.journeymap.personal.on"),
+                        I18n.get("penguteams.claims.journeymap.personal.off"),
+                        PERSONAL_ICON, ClaimPanelState.personal(), b -> {
+                            boolean now = !ClaimPanelState.personal();
+                            b.setToggled(now);
+                            NetworkHelper.sendToServer(new ClaimPanelRequestPayload(currentDim(), 0, 0, "mode", now ? "personal" : "team", false));
+                        });
+                personal.setTooltip(I18n.get("penguteams.claims.journeymap.personal.tooltip").split("\n"));
+            }
+        } catch (Throwable ex) {
+            logOnce("Could not add the personal claims button to JourneyMap", ex);
         }
     }
 
@@ -317,6 +338,9 @@ final class ClaimModeHandler {
         try {
             ModPopupMenu menu = event.getPopupMenu().createSubItemList(I18n.get("penguteams.claims.journeymap.menu"));
             ResourceKey<Level> dim = event.getFullscreen().getUiState().dimension;
+            menu.addMenuItem(I18n.get("penguteams.claims.journeymap.settings"), pos -> ClaimPanelScreen.request(
+                    (dim != null ? dim : Minecraft.getInstance().level.dimension()).location().toString(), pos.getX() >> 4, pos.getZ() >> 4));
+            menu.addMenuItem(I18n.get("penguteams.claims.mgui.title"), pos -> dev.penguteams.claims.client.gui.MarketScreen.request());
             menu.addMenuItem(I18n.get("penguteams.claims.journeymap.claim"), pos -> single(ChunkChangeOp.CLAIM, dim, pos));
             menu.addMenuItem(I18n.get("penguteams.claims.journeymap.unclaim"), pos -> single(ChunkChangeOp.UNCLAIM, dim, pos));
             menu.addMenuItem(I18n.get("penguteams.claims.journeymap.load"), pos -> single(ChunkChangeOp.LOAD, dim, pos));
@@ -334,6 +358,19 @@ final class ClaimModeHandler {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** Asks the server for the claim mode (and the panel of the player's chunk) without opening anything. */
+    private static void requestPanelInfo() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            NetworkHelper.sendToServer(new ClaimPanelRequestPayload(currentDim(), mc.player.chunkPosition().x, mc.player.chunkPosition().z, "info", "", false));
+        }
+    }
+
+    private static String currentDim() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? "minecraft:overworld" : mc.level.dimension().location().toString();
+    }
 
     private static void send(ChunkChangeOp op, Set<XZ> chunks) {
         NetworkHelper.sendToServer(new RequestChunkChangePayload(op, chunks, false, Optional.empty()));

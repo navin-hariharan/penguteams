@@ -14,6 +14,7 @@ import dev.penguteams.teams.api.TeamManager;
 import dev.penguteams.teams.api.TeamRank;
 import dev.penguteams.teams.api.TeamStagesHelper;
 import dev.penguteams.teams.api.TeamsAPI;
+import dev.penguteams.teams.TeamsModule;
 import dev.penguteams.teams.api.event.TeamInfoEvent;
 import dev.penguteams.teams.api.property.TeamPropertyArgument;
 import net.minecraft.ChatFormatting;
@@ -72,7 +73,7 @@ public final class TeamsCommands {
                                 .then(Commands.argument("player_id", GameProfileArgument.gameProfile())
                                         .executes(ctx -> ownParty(ctx, TeamRank.OWNER).transferOwnership(ctx.getSource(), profiles(ctx, "player_id")))))
                         .then(Commands.literal("transfer_ownership_for")
-                                .requires(TeamsCommands::isOpOrSingleplayer)
+                                .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                                 .then(teamArg(TeamType.PARTY)
                                         .then(Commands.argument("player_id", GameProfileArgument.gameProfile())
                                                 .executes(ctx -> partyTeamArg(ctx, TeamRank.NONE).transferOwnership(ctx.getSource(), profiles(ctx, "player_id"))))))
@@ -83,7 +84,7 @@ public final class TeamsCommands {
                                                 .executes(ctx -> ownParty(ctx, TeamRank.OWNER).settings(ctx.getSource(), TeamPropertyArgument.get(ctx, "key"), string(ctx, "value"))))
                                         .executes(ctx -> ownParty(ctx, TeamRank.OWNER).settings(ctx.getSource(), TeamPropertyArgument.get(ctx, "key"), ""))))
                         .then(Commands.literal("settings_for")
-                                .requires(TeamsCommands::isOpOrSingleplayer)
+                                .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                                 .then(teamArg(TeamType.PARTY)
                                         .then(Commands.argument("key", TeamPropertyArgument.create())
                                                 .then(Commands.argument("value", StringArgumentType.greedyString())
@@ -101,9 +102,23 @@ public final class TeamsCommands {
                                                 .executes(ctx -> ownParty(ctx, TeamRank.OFFICER).removeAlly(ctx.getSource(), profiles(ctx, "player")))))
                                 .then(Commands.literal("list")
                                         .requires(s -> hasParty(s, TeamRank.MEMBER))
-                                        .executes(ctx -> ownParty(ctx, TeamRank.MEMBER).listAllies(ctx.getSource())))))
+                                        .executes(ctx -> ownParty(ctx, TeamRank.MEMBER).listAllies(ctx.getSource()))))
+                        .then(Commands.literal("alliance")
+                                .requires(s -> hasParty(s, TeamRank.MEMBER))
+                                .then(Commands.literal("request").then(teamArg(TeamType.PARTY)
+                                        .executes(ctx -> alliance(ctx, "request"))))
+                                .then(Commands.literal("accept").then(teamArg(TeamType.PARTY)
+                                        .executes(ctx -> alliance(ctx, "accept"))))
+                                .then(Commands.literal("decline").then(teamArg(TeamType.PARTY)
+                                        .executes(ctx -> alliance(ctx, "decline"))))
+                                .then(Commands.literal("end").then(teamArg(TeamType.PARTY)
+                                        .executes(ctx -> alliance(ctx, "end"))))
+                                .then(Commands.literal("list")
+                                        .executes(ctx -> listAlliances(ctx.getSource(), ownParty(ctx, TeamRank.MEMBER)))))
+                        .then(warNode()))
                 .then(Commands.literal("server")
-                        .requires(TeamsCommands::isOpOrSingleplayer)
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
+                        .then(Commands.literal("endwar").then(teamArg(TeamType.PARTY).executes(ctx -> endWar(ctx.getSource(), teamArg(ctx, Team::isPartyTeam)))))
                         .then(Commands.literal("create")
                                 .then(Commands.argument("name", StringArgumentType.greedyString())
                                         .executes(ctx -> {
@@ -135,23 +150,23 @@ public final class TeamsCommands {
                         .then(Commands.literal("server_teams").executes(ctx -> list(ctx.getSource(), Team::isServerTeam)))
                         .then(Commands.literal("players").executes(ctx -> list(ctx.getSource(), Team::isPlayerTeam))))
                 .then(Commands.literal("force-disband")
-                        .requires(s -> s.hasPermission(2))
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                         .then(teamArg(TeamType.PARTY)
                                 .executes(ctx -> partyTeamArg(ctx, TeamRank.NONE).forceDisband(ctx.getSource()))))
                 .then(Commands.literal("redirect_chat")
                         .executes(TeamsCommands::toggleChatRedirect))
                 .then(Commands.literal("force-add")
-                        .requires(TeamsCommands::isOpOrSingleplayer)
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                         .then(teamArg(TeamType.PARTY)
                                 .then(Commands.argument("players", GameProfileArgument.gameProfile())
                                         .executes(TeamsCommands::forceAdd))))
                 .then(Commands.literal("force-remove")
-                        .requires(TeamsCommands::isOpOrSingleplayer)
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                         .then(teamArg(TeamType.PARTY)
                                 .then(Commands.argument("players", GameProfileArgument.gameProfile())
                                         .executes(ctx -> partyTeamArg(ctx, TeamRank.NONE).kick(ctx.getSource(), profiles(ctx, "players"))))))
                 .then(Commands.literal("teamstage")
-                        .requires(TeamsCommands::isOpOrSingleplayer)
+                        .requires(dev.penguteams.core.integration.permissions.CommandPerms.op())
                         .then(Commands.argument("player", EntityArgument.player())
                                 .then(Commands.literal("add")
                                         .then(Commands.argument("stage", StringArgumentType.string())
@@ -236,7 +251,126 @@ public final class TeamsCommands {
         return team;
     }
 
+    // ---------------------------------------------------------------- wars
+
+    static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> warNode() {
+        return Commands.literal("war")
+                .requires(s -> hasParty(s, TeamRank.MEMBER))
+                .executes(ctx -> warStatus(ctx.getSource(), ownParty(ctx, TeamRank.MEMBER)))
+                .then(Commands.literal("declare").then(teamArg(TeamType.PARTY)
+                        .then(Commands.argument("minutes", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 10080))
+                                .executes(ctx -> war(ctx, "declare", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "minutes"))))))
+                .then(Commands.literal("accept").then(teamArg(TeamType.PARTY).executes(ctx -> war(ctx, "accept", 0))))
+                .then(Commands.literal("decline").then(teamArg(TeamType.PARTY).executes(ctx -> war(ctx, "decline", 0))))
+                .then(Commands.literal("status").executes(ctx -> warStatus(ctx.getSource(), ownParty(ctx, TeamRank.MEMBER))));
+    }
+
+    /** {@code /penguteams team server endwar <party>}: operators end a party's war at once. */
+    private static int endWar(CommandSourceStack source, Team team) {
+        if (!(team instanceof PartyTeam party) || PartyWars.enemyOf(party) == null) {
+            source.sendFailure(Component.translatable("penguteams.teams.war.status_none"));
+            return 0;
+        }
+        PartyWars.end(party, PartyWars.enemyOf(party), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int war(CommandContext<CommandSourceStack> ctx, String action, int minutes) throws CommandSyntaxException {
+        PartyTeam own = ownParty(ctx, TeamRank.MEMBER);
+        PartyTeam other = (PartyTeam) teamArg(ctx, Team::isPartyTeam);
+        UUID actor = ctx.getSource().getPlayerOrException().getUUID();
+        PartyTeam.AllianceResult r = switch (action) {
+            case "declare" -> PartyWars.declare(actor, own, other, minutes);
+            case "accept" -> PartyWars.accept(actor, own, other);
+            default -> PartyWars.decline(actor, own, other);
+        };
+        if (r.success()) {
+            ctx.getSource().sendSuccess(r::message, false);
+            return Command.SINGLE_SUCCESS;
+        }
+        ctx.getSource().sendFailure(r.message());
+        return 0;
+    }
+
+    private static int warStatus(CommandSourceStack source, PartyTeam party) {
+        TeamManager mgr = TeamsAPI.api().getManager();
+        PartyTeam enemy = PartyWars.enemyOf(party);
+        if (enemy != null) {
+            source.sendSuccess(() -> Component.translatable("penguteams.teams.war.status_active", enemy.getColoredName(),
+                    PartyWars.formatLeft(party.getWarEnd() - System.currentTimeMillis())).withStyle(ChatFormatting.RED), false);
+        } else {
+            source.sendSuccess(() -> Component.translatable("penguteams.teams.war.status_none").withStyle(ChatFormatting.GRAY), false);
+        }
+        PartyWars.declarationsAgainst(party).forEach((from, d) -> mgr.getTeamByID(from).ifPresent(t ->
+                source.sendSuccess(() -> Component.translatable("penguteams.teams.war.status_incoming", t.getColoredName(), String.valueOf(d.minutes())).withStyle(ChatFormatting.GOLD), false)));
+        PartyWars.declarationsBy(party).forEach((to, d) -> mgr.getTeamByID(to).ifPresent(t ->
+                source.sendSuccess(() -> Component.translatable("penguteams.teams.war.status_outgoing", t.getColoredName(), String.valueOf(d.minutes())).withStyle(ChatFormatting.GRAY), false)));
+        return Command.SINGLE_SUCCESS;
+    }
+
     // ---------------------------------------------------------------- executors
+
+    private static int alliance(CommandContext<CommandSourceStack> ctx, String action) throws CommandSyntaxException {
+        PartyTeam own = ownParty(ctx, TeamRank.MEMBER);
+        PartyTeam other = (PartyTeam) teamArg(ctx, Team::isPartyTeam);
+        UUID actor = ctx.getSource().getPlayerOrException().getUUID();
+        PartyTeam.AllianceResult r = switch (action) {
+            case "request" -> own.requestAlliance(actor, other);
+            case "accept" -> own.acceptAlliance(actor, other);
+            case "decline" -> own.declineAlliance(actor, other);
+            default -> own.endAlliance(actor, other);
+        };
+        if (r.success()) {
+            ctx.getSource().sendSuccess(r::message, false);
+            return Command.SINGLE_SUCCESS;
+        }
+        ctx.getSource().sendFailure(r.message());
+        return 0;
+    }
+
+    private static int listAlliances(CommandSourceStack source, PartyTeam party) {
+        TeamManager mgr = TeamsAPI.api().getManager();
+        source.sendSuccess(() -> Component.translatable("penguteams.teams.alliance.list_header", party.getColoredName()), false);
+        if (party.getAlliedTeams().isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("penguteams.teams.alliance.list_none").withStyle(ChatFormatting.GRAY), false);
+        }
+        for (UUID id : party.getAlliedTeams()) {
+            mgr.getTeamByID(id).ifPresent(t -> source.sendSuccess(() -> Component.literal(" • ").append(t.getColoredName()), false));
+        }
+        for (UUID id : party.getAllianceRequests()) {
+            mgr.getTeamByID(id).ifPresent(t -> source.sendSuccess(() -> Component.translatable("penguteams.teams.alliance.list_pending_out", t.getColoredName()).withStyle(ChatFormatting.GRAY), false));
+        }
+        for (Team t : mgr.getTeams()) {
+            if (t instanceof PartyTeam p && p.getAllianceRequests().contains(party.getId())) {
+                source.sendSuccess(() -> Component.translatable("penguteams.teams.alliance.list_pending_in", t.getColoredName()).withStyle(ChatFormatting.YELLOW), false);
+            }
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** {@code /allychat <message>}: to everyone online in your party and its allied parties. */
+    public static void registerAllyChat(CommandDispatcher<CommandSourceStack> dispatcher) {
+        dispatcher.register(dev.penguteams.core.integration.permissions.CommandPerms.apply(Commands.literal("allychat")
+                .requires(s -> hasParty(s, TeamRank.MEMBER))
+                .then(Commands.argument("message", StringArgumentType.greedyString())
+                        .executes(ctx -> allyChat(ctx.getSource(), string(ctx, "message")))), "team.allychat"));
+        // /war uses the same permission nodes as /penguteams team party war
+        dispatcher.register(dev.penguteams.core.integration.permissions.CommandPerms.apply(warNode(), "team.party.war"));
+    }
+
+    private static int allyChat(CommandSourceStack source, String message) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        TeamManager mgr = TeamsAPI.api().getManager();
+        if (!(mgr.getTeamForPlayer(player).orElse(null) instanceof PartyTeam party)) {
+            throw TeamArgument.NOT_IN_PARTY.create();
+        }
+        if (party.getAlliedTeams().isEmpty()) {
+            source.sendFailure(Component.translatable("penguteams.teams.alliance.no_allies"));
+            return 0;
+        }
+        party.sendAllyChat(player.getUUID(), player.getGameProfile().getName(), message);
+        return Command.SINGLE_SUCCESS;
+    }
 
     private static int tryCreateParty(CommandSourceStack source, String name) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();

@@ -34,4 +34,28 @@ public interface ClaimedChunk extends ClaimResult {
     void setForceLoadExpiryTime(long forceLoadExpiryTime);
 
     boolean hasForceLoadExpired(long now);
+
+    /**
+     * The player's trust in this chunk: the best of the team-wide trust and the trust of the named claim the chunk
+     * belongs to (including the claim's public trust). Null if none; fake players only get public trust.
+     */
+    @org.jetbrains.annotations.Nullable
+    default TrustLevel getPlayerTrust(net.minecraft.server.level.ServerPlayer player) {
+        return getTeamData().getPlayerTrust(player);
+    }
+
+    default boolean hasTrust(net.minecraft.server.level.ServerPlayer player, TrustLevel required) {
+        TrustLevel level = getPlayerTrust(player);
+        return level != null && level.isAtLeast(required);
+    }
+
+    /** Explosions breaking blocks here: the claim's setting if it has one, else the team's. */
+    default boolean allowExplosions() {
+        return getTeamData().canExplosionsDamageTerrain();
+    }
+
+    /** Mob griefing here: the claim's setting if it has one, else the team's. */
+    default boolean allowMobGriefing() {
+        return getTeamData().allowMobGriefing();
+    }
 }
