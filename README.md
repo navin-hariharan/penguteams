@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.0.0-2f9e6e?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/version-3.0.0-2f9e6e?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/Minecraft-1.21.1-62b47a?style=for-the-badge" alt="Minecraft 1.21.1">
   <img src="https://img.shields.io/badge/NeoForge-21.1-f16436?style=for-the-badge" alt="NeoForge 21.1">
   <img src="https://img.shields.io/badge/side-client%20%2B%20server-3a8fd8?style=for-the-badge" alt="Client and server">

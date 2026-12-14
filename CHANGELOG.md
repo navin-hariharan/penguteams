@@ -8,6 +8,8 @@ workflow writes the notes from the commit messages instead. See [docs/RELEASING.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-14
+
 ### Releases
 
 - **Automatic versions and releases.** The version comes from `mod_version` plus the release channel: alpha
